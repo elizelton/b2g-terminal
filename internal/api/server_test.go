@@ -3,6 +3,8 @@ package api
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -118,5 +120,54 @@ func TestAPI_WithAuthRBACRoutes(t *testing.T) {
 	srv.ServeHTTP(recIDOR, reqIDOR)
 	if recIDOR.Code != http.StatusForbidden {
 		t.Fatalf("esperado 403 anti-IDOR em alerts de outro tenant, obtido=%d", recIDOR.Code)
+	}
+}
+
+func TestAPI_StaticExportServing(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html>NEXT_ROOT</html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "login"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "login", "index.html"), []byte("<html>NEXT_LOGIN</html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "_next", "static"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "_next", "static", "chunk.js"), []byte("console.log(1)"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := NewServer(nil, nil, WithWebDistDir(dir))
+
+	// Root
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "NEXT_ROOT") {
+		t.Fatalf("esperado NEXT_ROOT em /, code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Subrota /login/
+	rec2 := httptest.NewRecorder()
+	srv.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/login/", nil))
+	if rec2.Code != http.StatusOK || !strings.Contains(rec2.Body.String(), "NEXT_LOGIN") {
+		t.Fatalf("esperado NEXT_LOGIN em /login/, code=%d", rec2.Code)
+	}
+
+	// Static asset imutavel
+	rec3 := httptest.NewRecorder()
+	srv.ServeHTTP(rec3, httptest.NewRequest(http.MethodGet, "/_next/static/chunk.js", nil))
+	if rec3.Code != http.StatusOK || !strings.Contains(rec3.Header().Get("Cache-Control"), "immutable") {
+		t.Fatalf("esperado 200 immutable em /_next/static/chunk.js, code=%d cc=%s", rec3.Code, rec3.Header().Get("Cache-Control"))
+	}
+
+	// /api/* desconhecida retorna 404 JSON (nao index.html)
+	rec4 := httptest.NewRecorder()
+	srv.ServeHTTP(rec4, httptest.NewRequest(http.MethodGet, "/api/v1/nao-existe", nil))
+	if rec4.Code != http.StatusNotFound || !strings.Contains(rec4.Body.String(), "endpoint nao encontrado") {
+		t.Fatalf("esperado 404 JSON em /api/v1/nao-existe, code=%d body=%s", rec4.Code, rec4.Body.String())
 	}
 }

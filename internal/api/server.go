@@ -3,6 +3,9 @@ package api
 import (
 	"embed"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/elizelton/b2g-terminal/internal/auth"
@@ -14,11 +17,12 @@ var webFS embed.FS
 
 // Server expoe a API REST modular do Terminal B2G, camada Auth/RBAC e a UI web.
 type Server struct {
-	ch      *storage.ClickHouseStore
-	pg      *storage.PostgresStore
-	auth    *auth.Service
-	mux     *http.ServeMux
-	handler http.Handler
+	ch         *storage.ClickHouseStore
+	pg         *storage.PostgresStore
+	auth       *auth.Service
+	webDistDir string
+	mux        *http.ServeMux
+	handler    http.Handler
 }
 
 // Option configura opcoes adicionais do servidor HTTP.
@@ -28,6 +32,13 @@ type Option func(*Server)
 func WithAuth(svc *auth.Service) Option {
 	return func(s *Server) {
 		s.auth = svc
+	}
+}
+
+// WithWebDistDir configura o diretorio de arquivos estaticos do Next.js (output: 'export').
+func WithWebDistDir(dir string) Option {
+	return func(s *Server) {
+		s.webDistDir = strings.TrimSpace(dir)
 	}
 }
 
@@ -55,7 +66,6 @@ func (s *Server) routes() {
 	// Infra & observabilidade (publicos na rede interna)
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 	s.mux.Handle("GET /metrics", metricsHandler())
-	s.mux.HandleFunc("GET /", s.handleIndex)
 
 	// Autenticacao
 	s.mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
@@ -83,6 +93,9 @@ func (s *Server) routes() {
 		s.protectTenant("tenant_id", http.HandlerFunc(s.handleUpsertCatalog), writeRoles...))
 	s.mux.Handle("GET /api/v1/tenants/{tenant_id}/alerts",
 		s.protectTenant("tenant_id", http.HandlerFunc(s.handleListAlerts), allRoles...))
+
+	// Frontend estatico Next.js (output: 'export') com fallback para UI embutida
+	s.mux.HandleFunc("GET /", s.handleWeb)
 }
 
 func (s *Server) protect(h http.Handler, roles ...auth.Role) http.Handler {
@@ -114,7 +127,19 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleWeb(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "endpoint nao encontrado"})
+		return
+	}
+
+	if s.webDistDir != "" {
+		if info, err := os.Stat(s.webDistDir); err == nil && info.IsDir() {
+			s.serveStaticExport(w, r)
+			return
+		}
+	}
+
 	data, err := webFS.ReadFile("web/index.html")
 	if err != nil {
 		http.Error(w, "ui not found", http.StatusInternalServerError)
@@ -123,4 +148,33 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
+}
+
+func (s *Server) serveStaticExport(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/_next/static/") {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	}
+
+	clean := filepath.Clean(strings.TrimPrefix(r.URL.Path, "/"))
+	if clean == "." || clean == "" {
+		http.ServeFile(w, r, filepath.Join(s.webDistDir, "index.html"))
+		return
+	}
+
+	target := filepath.Join(s.webDistDir, clean)
+	if info, err := os.Stat(target); err == nil {
+		if info.IsDir() {
+			idx := filepath.Join(target, "index.html")
+			if _, err := os.Stat(idx); err == nil {
+				http.ServeFile(w, r, idx)
+				return
+			}
+		} else {
+			http.ServeFile(w, r, target)
+			return
+		}
+	}
+
+	// Fallback SPA para index.html do static export
+	http.ServeFile(w, r, filepath.Join(s.webDistDir, "index.html"))
 }

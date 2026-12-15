@@ -58,14 +58,15 @@ func main() {
 
 	seedInitialAdmin(ctx, pg)
 
+	webDistDir := strings.TrimSpace(os.Getenv("WEB_DIST_DIR"))
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           api.NewServer(ch, pg, api.WithAuth(authSvc)),
+		Handler:           api.NewServer(ch, pg, api.WithAuth(authSvc), api.WithWebDistDir(webDistDir)),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
 	go func() {
-		slog.Info("b2g-api iniciada", "addr", addr, "auth_enabled", true)
+		slog.Info("b2g-api iniciada", "addr", addr, "auth_enabled", true, "web_dist_dir", webDistDir)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			slog.Error("erro no servidor HTTP", "err", err)
 			os.Exit(1)
