@@ -117,13 +117,13 @@ export interface RegionalTendersResponse {
 
 export interface PriceCurveStats {
   codigo_catmat: string;
-  amostras: number;
-  min: number;
+  amostras: number | string;
+  min_price: number;
   p25: number;
   median: number;
   p75: number;
-  max: number;
-  avg_discount_pct: number;
+  max_price: number;
+  total_volume: number;
 }
 
 export interface PriceCurveResponse {
