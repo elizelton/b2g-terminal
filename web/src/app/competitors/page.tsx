@@ -1,12 +1,18 @@
-import { ModulePlaceholder } from "@/components/layout/module-placeholder";
+import { Suspense } from "react";
+import { CompetitorXRay } from "@/components/competitors/competitor-xray";
+import { Skeleton } from "@/components/ui/skeleton";
 
 export default function CompetitorsPage() {
   return (
-    <ModulePlaceholder
-      title="Raio-X de Concorrentes (CNPJ + CEIS)"
-      question="Quem eu estou enfrentando neste edital, qual o histórico de descontos no PNCP e há impedimento CEIS/CNEP?"
-      endpoint="GET /api/v1/competitors/{cnpj}"
-      issue="SPE-42 · M7.2"
-    />
+    <Suspense
+      fallback={
+        <div className="flex flex-col gap-4">
+          <Skeleton className="h-10 w-80" />
+          <Skeleton className="h-64 w-full" />
+        </div>
+      }
+    >
+      <CompetitorXRay />
+    </Suspense>
   );
 }
