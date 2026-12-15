@@ -3,7 +3,9 @@ package api
 import (
 	"embed"
 	"encoding/json"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -42,6 +44,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/organs/{codigo_ibge}/fiscal", s.handleOrganFiscal)
 	s.mux.HandleFunc("POST /api/v1/tenants/{tenant_id}/catalog", s.handleUpsertCatalog)
 	s.mux.HandleFunc("GET /api/v1/tenants/{tenant_id}/alerts", s.handleListAlerts)
+	s.mux.HandleFunc("GET /api/v1/pre-edital/expiring", s.handleExpiringContracts)
+	s.mux.HandleFunc("GET /api/v1/saude/intelligence", s.handleSaudeIntelligence)
 	s.mux.HandleFunc("GET /", s.handleIndex)
 }
 
@@ -220,6 +224,129 @@ func (s *Server) handleListAlerts(w http.ResponseWriter, r *http.Request) {
 		Alerts:   alerts,
 		QueryMS:  elapsedMS,
 	})
+}
+
+type EnrichedExpiringContract struct {
+	storage.ContratoRow
+	ContratoOrfaoCEIS bool    `json:"contrato_orfao_ceis"`
+	ScoreFiscal       float64 `json:"score_fiscal"`
+	FaixaRisco        string  `json:"faixa_risco"`
+}
+
+type ExpiringContractsResponse struct {
+	UF        string                     `json:"uf,omitempty"`
+	Days      int                        `json:"days"`
+	Count     int                        `json:"count"`
+	Contracts []EnrichedExpiringContract `json:"contracts"`
+	QueryMS   float64                    `json:"query_ms"`
+}
+
+func (s *Server) handleExpiringContracts(w http.ResponseWriter, r *http.Request) {
+	uf := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("uf")))
+	days := 120
+	if rawDays := strings.TrimSpace(r.URL.Query().Get("days")); rawDays != "" {
+		if d, err := strconv.Atoi(rawDays); err == nil && d > 0 && d <= 365 {
+			days = d
+		}
+	}
+
+	start := time.Now()
+	rows, err := s.ch.QueryExpiringContracts(r.Context(), uf, days)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+
+	enriched := make([]EnrichedExpiringContract, 0, len(rows))
+	for _, row := range rows {
+		item := EnrichedExpiringContract{ContratoRow: row}
+		if s.pg != nil {
+			if prof, err := s.pg.GetFornecedorProfile(r.Context(), row.CNPJFornecedor); err == nil {
+				item.ContratoOrfaoCEIS = prof.TemSancao
+			}
+		}
+		if fsc, err := s.ch.QueryFiscalScoreByIBGE(r.Context(), row.CodigoIBGE); err == nil && fsc != nil {
+			item.ScoreFiscal = fsc.Score
+			item.FaixaRisco = fsc.FaixaRisco
+		}
+		enriched = append(enriched, item)
+	}
+	elapsedMS := float64(time.Since(start).Microseconds()) / 1000.0
+
+	writeJSON(w, http.StatusOK, ExpiringContractsResponse{
+		UF:        uf,
+		Days:      days,
+		Count:     len(enriched),
+		Contracts: enriched,
+		QueryMS:   elapsedMS,
+	})
+}
+
+type SaudeIntelligenceResponse struct {
+	CodigoCATMAT  string                   `json:"codigo_catmat"`
+	CodigoIBGE    string                   `json:"codigo_ibge"`
+	PriceCurve    *storage.PriceCurveStats `json:"price_curve,omitempty"`
+	CMED          *storage.CMEDRow         `json:"cmed_teto_anvisa,omitempty"`
+	FolgaPMVGPct  *float64                 `json:"folga_pmvg_pct,omitempty"`
+	DentroDoTeto  *bool                    `json:"dentro_do_teto,omitempty"`
+	CNES          *storage.CNESRow         `json:"cnes_infraestrutura,omitempty"`
+	QueryMS       float64                  `json:"query_ms"`
+}
+
+func (s *Server) handleSaudeIntelligence(w http.ResponseWriter, r *http.Request) {
+	catmat := strings.TrimSpace(r.URL.Query().Get("catmat"))
+	rawIBGE := strings.TrimSpace(r.URL.Query().Get("codigo_ibge"))
+	if catmat == "" || rawIBGE == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "parametros catmat e codigo_ibge sao obrigatorios"})
+		return
+	}
+	ibge, err := contracts.NormalizeCodigoIBGE(rawIBGE)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	start := time.Now()
+	cmed, err := s.ch.QueryCMEDByCATMAT(r.Context(), catmat)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	cnes, err := s.ch.QueryCNESByIBGE(r.Context(), ibge)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+
+	uf := ""
+	if cnes != nil {
+		uf = cnes.UF
+	}
+	curve, err := s.ch.QueryPriceCurveByCATMAT(r.Context(), catmat, uf)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	elapsedMS := float64(time.Since(start).Microseconds()) / 1000.0
+
+	resp := SaudeIntelligenceResponse{
+		CodigoCATMAT: catmat,
+		CodigoIBGE:   ibge,
+		CMED:         cmed,
+		CNES:         cnes,
+		QueryMS:      elapsedMS,
+	}
+	if curve.Amostras > 0 {
+		resp.PriceCurve = &curve
+		if cmed != nil && cmed.PMVGTeto > 0 {
+			folga := math.Round(((cmed.PMVGTeto-curve.Median)/cmed.PMVGTeto)*10000) / 100
+			ok := curve.Median <= cmed.PMVGTeto
+			resp.FolgaPMVGPct = &folga
+			resp.DentroDoTeto = &ok
+		}
+	}
+
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
