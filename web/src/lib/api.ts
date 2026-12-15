@@ -223,25 +223,41 @@ export interface OrganFiscalResponse {
 
 export interface CatalogSKUInput {
   sku_code: string;
-  codigo_catmat?: string;
-  descricao: string;
+  codigo_catmat: string;
+  ncm?: string;
+  descricao_norm: string;
   custo_unitario: number;
   margem_minima_pct?: number;
   min_score_fiscal?: number;
-  ufs_interesse?: string[];
 }
 
 export interface OpportunityAlert {
-  alert_id: string;
+  alert_key: string;
   tenant_id: string;
-  numero_controle_pncp: string;
   sku_code: string;
-  codigo_ibge: string;
+  numero_controle_pncp: string;
+  numero_item: number;
   uf: string;
+  codigo_ibge: string;
+  descricao_item: string;
+  preco_referencia: number;
+  custo_unitario: number;
   margem_estimada_pct: number;
   score_fiscal: number;
-  status: string;
+  faixa_risco: string;
+  motivo_match: string;
   created_at: string;
+}
+
+export interface AdminUserRecord {
+  id: string;
+  tenant_id: string;
+  email: string;
+  name: string;
+  role: Role;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface AlertsResponse {
@@ -313,4 +329,28 @@ export const b2gApi = {
 
   listAlerts: (tenantId: string) =>
     request<AlertsResponse>(`/api/v1/tenants/${encodeURIComponent(tenantId)}/alerts`),
+
+  admin: {
+    listUsers: (tenantId?: string) => {
+      const qs = tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : "";
+      return request<{ count: number; users: AdminUserRecord[] }>(`/api/v1/admin/users${qs}`);
+    },
+    createUser: (payload: {
+      tenant_id: string;
+      tenant_name?: string;
+      email: string;
+      password: string;
+      name: string;
+      role: Role;
+    }) =>
+      request<{ user: AdminUserRecord }>("/api/v1/admin/users", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+    updateUser: (id: string, payload: { name?: string; role?: Role; active?: boolean }) =>
+      request<{ user: AdminUserRecord }>(`/api/v1/admin/users/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }),
+  },
 };
