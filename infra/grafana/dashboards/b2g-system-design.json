@@ -1,0 +1,58 @@
+{
+  "title": "B2G Intelligence Terminal — System Design & EDA",
+  "uid": "b2g-system-design",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Redpanda — Partições Ativas",
+      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 5 },
+      "targets": [{ "expr": "sum(vectorized_cluster_partitions)", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Redpanda — Memória Alocada (MB)",
+      "gridPos": { "x": 6, "y": 0, "w": 6, "h": 5 },
+      "targets": [{ "expr": "sum(vectorized_memory_allocated_memory) / 1048576", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Redpanda — Tópicos Ativos",
+      "gridPos": { "x": 12, "y": 0, "w": 6, "h": 5 },
+      "targets": [{ "expr": "vectorized_cluster_topics", "refId": "A" }]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Prometheus — Targets UP",
+      "gridPos": { "x": 18, "y": 0, "w": 6, "h": 5 },
+      "targets": [{ "expr": "sum(up)", "refId": "A" }]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Redpanda — Throughput Kafka (Bytes/s)",
+      "gridPos": { "x": 0, "y": 5, "w": 12, "h": 8 },
+      "targets": [
+        { "expr": "sum(rate(vectorized_kafka_rpc_received_bytes[1m]))", "legendFormat": "Inbound bytes/s", "refId": "A" },
+        { "expr": "sum(rate(vectorized_kafka_rpc_sent_bytes[1m]))", "legendFormat": "Outbound bytes/s", "refId": "B" }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Redpanda — Uso de Memória Livre vs Alocada (MB)",
+      "gridPos": { "x": 12, "y": 5, "w": 12, "h": 8 },
+      "targets": [
+        { "expr": "sum(vectorized_memory_allocated_memory) / 1048576", "legendFormat": "Allocated MB", "refId": "A" },
+        { "expr": "sum(vectorized_memory_free_memory) / 1048576", "legendFormat": "Free MB", "refId": "B" }
+      ]
+    }
+  ]
+}
