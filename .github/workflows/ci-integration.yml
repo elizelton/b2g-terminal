@@ -22,8 +22,8 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.23'
-          cache: false
+          go-version-file: 'go.mod'
+          cache: true
 
       - name: Start CI infrastructure (when provisioned)
         run: |
@@ -38,6 +38,14 @@ jobs:
 
       - name: Verify hardware memory budget
         run: make verify-budget
+
+      - name: Dump container logs on failure
+        if: failure()
+        run: |
+          if [ -f infra/docker-compose.yml ]; then
+            docker inspect --format='{{.Name}} => {{json .State.Health}}' b2g-terminal-clickhouse-1 b2g-terminal-redpanda-1 b2g-terminal-postgres-1 || true
+            docker compose -f infra/docker-compose.yml --profile ci logs --tail=50
+          fi
 
       - name: Teardown CI infrastructure
         if: always()

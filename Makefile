@@ -1,25 +1,19 @@
-.PHONY: help up down lint test-unit test-integration verify-budget ci-guardrails verify smoke-live
+.PHONY: help up up-ci down lint test-unit test-integration verify-budget ci-guardrails verify smoke-live
 
 SHELL := /bin/bash
-MAX_IDLE_RAM_MB ?= 6144
+MAX_IDLE_RAM_MB ?= 2560
 
 help: ## Mostra os comandos disponíveis
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
 
-up: ## Sobe a stack local (Redpanda, ClickHouse, Postgres, Temporal, OTel/Grafana)
-	@if [ -f infra/docker-compose.yml ]; then \
-		docker compose -f infra/docker-compose.yml up -d; \
-	else \
-		echo "infra/docker-compose.yml ainda nao provisionado (ver SPE-15)"; \
-		exit 1; \
-	fi
+up: ## Sobe a stack completa (profile dev: Redpanda, ClickHouse, Postgres, Temporal, Prometheus, Grafana)
+	docker compose -f infra/docker-compose.yml --profile dev up -d --wait
+
+up-ci: ## Sobe a stack enxuta de integração (profile ci: Redpanda, ClickHouse, Postgres)
+	docker compose -f infra/docker-compose.yml --profile ci up -d --wait
 
 down: ## Derruba a stack local
-	@if [ -f infra/docker-compose.yml ]; then \
-		docker compose -f infra/docker-compose.yml down; \
-	else \
-		echo "infra/docker-compose.yml ainda nao provisionado"; \
-	fi
+	docker compose -f infra/docker-compose.yml --profile dev --profile ci down
 
 ci-guardrails: ## Valida regras do Harness (sem segredos ou dumps pesados no git)
 	@FORBIDDEN=$$(git ls-files | grep -E '(^\.env$$|^\.env\.[^e]|\.parquet$$|\.duckdb$$|\.zip$$)' || true); \
@@ -47,20 +41,15 @@ test-unit: ## Roda testes unitários rápidos (sem dependências externas)
 		echo "Modulo Go ainda nao inicializado — test-unit skipped"; \
 	fi
 
-test-integration: ## Roda testes de integração reais (build tag: integration)
+test-integration: ## Roda testes de integração reais (build tag: integration, sem mocks)
 	@if [ -f go.mod ]; then \
-		go test -race -tags=integration -count=1 ./...; \
+		go test -race -tags=integration -v -count=1 ./internal/...; \
 	else \
 		echo "Modulo Go ainda nao inicializado — test-integration skipped"; \
 	fi
 
 verify-budget: ## Valida se containers ativos respeitam o limite de RAM (MAX_IDLE_RAM_MB)
-	@if [ -f infra/docker-compose.yml ] && command -v docker >/dev/null 2>&1; then \
-		echo "Verificando consumo de RAM dos containers (limite: $(MAX_IDLE_RAM_MB) MiB)..."; \
-		docker stats --no-stream --format "table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}"; \
-	else \
-		echo "Infra nao ativa/provisionada — verify-budget skipped"; \
-	fi
+	@bash infra/scripts/verify-budget.sh $(MAX_IDLE_RAM_MB)
 
 verify: ci-guardrails lint test-unit ## Gate determinístico obrigatório antes de PR/Review
 	@echo "[OK] make verify concluido com sucesso"
