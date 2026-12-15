@@ -46,6 +46,8 @@ func TestResultadosPipelineE2E_Idempotency_PriceCurve_And_Competitor(t *testing.
 	defer prodClient.Close()
 
 	admin := kadm.NewClient(prodClient)
+	_, _ = admin.DeleteTopics(ctx, topic, dlq)
+	time.Sleep(500 * time.Millisecond)
 	_, _ = admin.CreateTopics(ctx, 1, 1, nil, topic, dlq)
 
 	// 3. Carrega fixtures de itens e resultados e publica o mesmo lote 2x (reprocessamento)
