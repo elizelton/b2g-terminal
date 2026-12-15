@@ -53,9 +53,10 @@ services:
         hard: 65536
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "clickhouse-client --user b2g --password b2g_dev_pass --query 'SELECT 1'"]
+      test: ["CMD-SHELL", "clickhouse-client --host 127.0.0.1 --user b2g --password b2g_dev_pass --query 'SELECT 1'"]
       interval: 5s
       timeout: 5s
+      start_period: 15s
       retries: 15
 
   postgres:
