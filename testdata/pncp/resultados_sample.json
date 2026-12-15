@@ -1,0 +1,38 @@
+[
+  {
+    "numeroItem": 1,
+    "niFornecedor": "11.222.333/0001-81",
+    "nomeRazaoSocialFornecedor": "DISTRIBUIDORA FARMA PAULISTA LTDA",
+    "porteFornecedorId": 1,
+    "porteFornecedorNome": "ME",
+    "quantidadeHomologada": 100000,
+    "valorUnitarioHomologado": 0.18,
+    "valorTotalHomologado": 18000.00,
+    "dataResultado": "2026-12-11T16:00:00",
+    "situacaoCompraItemResultadoNome": "Informado"
+  },
+  {
+    "numeroItem": 2,
+    "niFornecedor": "22.333.444/0001-92",
+    "nomeRazaoSocialFornecedor": "MEDHOSP SUPRIMENTOS HOSPITALARES SA",
+    "porteFornecedorId": 3,
+    "porteFornecedorNome": "Demais",
+    "quantidadeHomologada": 20000,
+    "valorUnitarioHomologado": 4.15,
+    "valorTotalHomologado": 83000.00,
+    "dataResultado": "2026-12-11T16:05:00",
+    "situacaoCompraItemResultadoNome": "Informado"
+  },
+  {
+    "numeroItem": 3,
+    "niFornecedor": "33.444.555/0001-03",
+    "nomeRazaoSocialFornecedor": "SAUDE SUL MEDICAMENTOS EPP",
+    "porteFornecedorId": 2,
+    "porteFornecedorNome": "EPP",
+    "quantidadeHomologada": 50000,
+    "valorUnitarioHomologado": 0.22,
+    "valorTotalHomologado": 11000.00,
+    "dataResultado": "2026-12-12T10:20:00",
+    "situacaoCompraItemResultadoNome": "Informado"
+  }
+]
