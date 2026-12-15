@@ -34,11 +34,12 @@ func NewServer(ch *storage.ClickHouseStore, pg *storage.PostgresStore) *Server {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	s.mux.ServeHTTP(w, r)
+	instrumentHTTP(s.mux).ServeHTTP(w, r)
 }
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
+	s.mux.Handle("GET /metrics", metricsHandler())
 	s.mux.HandleFunc("GET /api/v1/region/tenders", s.handleRegionalTenders)
 	s.mux.HandleFunc("GET /api/v1/prices/curve", s.handlePriceCurve)
 	s.mux.HandleFunc("GET /api/v1/competitors/{cnpj}", s.handleCompetitor)

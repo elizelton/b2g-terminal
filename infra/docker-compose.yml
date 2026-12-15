@@ -108,6 +108,7 @@ services:
       POSTGRES_USER: b2g
       POSTGRES_PWD: b2g_dev_pass
       POSTGRES_SEEDS: postgres
+      PROMETHEUS_ENDPOINT: 0.0.0.0:9091
     ports:
       - "127.0.0.1:7233:7233"
     depends_on:
@@ -127,6 +128,44 @@ services:
     depends_on:
       - temporal
     mem_limit: 96m
+    restart: unless-stopped
+
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    profiles: ["dev"]
+    command:
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --path.rootfs=/rootfs
+      - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    mem_limit: 32m
+    restart: unless-stopped
+
+  b2g-api:
+    build:
+      context: ..
+      dockerfile: cmd/b2g-api/Dockerfile
+    image: b2g-api:local
+    profiles: ["dev"]
+    environment:
+      API_ADDR: 0.0.0.0:8090
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_DB: b2g
+      CLICKHOUSE_USER: b2g
+      CLICKHOUSE_PASSWORD: b2g_dev_pass
+      POSTGRES_DSN: postgres://b2g:b2g_dev_pass@postgres:5432/b2g?sslmode=disable
+    ports:
+      - "127.0.0.1:8090:8090"
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    mem_limit: 64m
     restart: unless-stopped
 
   prometheus:

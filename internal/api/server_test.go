@@ -19,6 +19,19 @@ func TestAPI_HealthAndValidation(t *testing.T) {
 		}
 	})
 
+	t.Run("metrics", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("esperado 200 em /metrics, obtido=%d", rec.Code)
+		}
+		body := rec.Body.String()
+		if !strings.Contains(body, "b2g_http_requests_total") {
+			t.Fatalf("metrica b2g_http_requests_total ausente em /metrics")
+		}
+	})
+
 	t.Run("ui_index", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
 		rec := httptest.NewRecorder()
