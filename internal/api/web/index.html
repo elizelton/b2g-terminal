@@ -3,102 +3,466 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>B2G Intelligence Terminal — Raio-X de Preço & Concorrente</title>
+  <title>B2G Intelligence Terminal — Decisão Comercial para Vendas ao Governo</title>
   <style>
-    :root { --bg:#0b0f14; --panel:#131a22; --border:#243040; --text:#e6edf3; --muted:#8b9bb0; --accent:#00b894; --danger:#ff5c5c; --warn:#f2c94c; }
-    * { box-sizing: border-box; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
-    body { margin:0; background:var(--bg); color:var(--text); padding:24px; }
-    .wrap { max-width:1040px; margin:0 auto; }
-    header { display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--border); padding-bottom:14px; margin-bottom:24px; }
-    h1 { margin:0; font-size:18px; letter-spacing:0.5px; color:var(--accent); }
-    .sub { color:var(--muted); font-size:12px; }
-    .grid { display:grid; grid-template-columns:1fr 1fr; gap:20px; }
-    @media (max-width:820px) { .grid { grid-template-columns:1fr; } }
-    .card { background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:18px; }
-    .card h2 { margin:0 0 12px 0; font-size:14px; text-transform:uppercase; color:var(--muted); }
-    .row { display:flex; gap:8px; margin-bottom:14px; }
-    input { flex:1; background:#0b0f14; border:1px solid var(--border); color:var(--text); padding:10px 12px; border-radius:6px; font-size:13px; }
-    button { background:var(--accent); color:#041511; border:none; padding:10px 16px; border-radius:6px; font-weight:700; cursor:pointer; }
-    button:hover { opacity:0.9; }
-    .badge { display:inline-block; padding:3px 8px; border-radius:4px; font-size:11px; font-weight:700; margin-right:6px; }
-    .badge-ok { background:#063b2f; color:#2ee6b6; }
-    .badge-danger { background:#451313; color:#ff7b7b; }
-    .badge-warn { background:#3d320d; color:var(--warn); }
-    pre { background:#0b0f14; border:1px solid var(--border); border-radius:6px; padding:12px; overflow:auto; font-size:12px; color:#c9d6e4; min-height:160px; }
-    .kpi { display:flex; gap:12px; flex-wrap:wrap; margin-bottom:10px; }
-    .kpi div { background:#0b0f14; border:1px solid var(--border); border-radius:6px; padding:8px 10px; font-size:12px; }
-    .kpi strong { display:block; font-size:15px; color:var(--accent); }
+    :root {
+      --bg: #0a0e14;
+      --panel: #111822;
+      --panel-2: #161f2c;
+      --border: #253244;
+      --text: #e6edf3;
+      --muted: #93a4b8;
+      --accent: #00b894;
+      --accent-soft: #063b2f;
+      --blue: #4ea7fc;
+      --danger: #ff5c5c;
+      --danger-soft: #431418;
+      --warn: #f2c94c;
+      --warn-soft: #3d310c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      line-height: 1.5;
+      padding: 24px 18px 60px;
+    }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .wrap { max-width: 1180px; margin: 0 auto; }
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 18px;
+      margin-bottom: 22px;
+      flex-wrap: wrap;
+    }
+    h1 { margin: 0; font-size: 22px; letter-spacing: 0.4px; color: var(--accent); }
+    .subtitle { color: var(--muted); font-size: 14px; margin-top: 4px; max-width: 720px; }
+
+    .guide-banner {
+      background: linear-gradient(135deg, #111b27 0%, #102428 100%);
+      border: 1px solid #1f3c42;
+      border-radius: 10px;
+      padding: 18px 20px;
+      margin-bottom: 24px;
+    }
+    .guide-banner h2 { margin: 0 0 10px 0; font-size: 15px; color: #fff; }
+    .pillars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    @media (max-width: 820px) { .pillars { grid-template-columns: 1fr; } }
+    .pillar {
+      background: rgba(10, 14, 20, 0.55);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      font-size: 13px;
+    }
+    .pillar strong { display: block; color: var(--accent); margin-bottom: 4px; font-size: 13px; }
+    .pillar span { color: var(--muted); }
+
+    .section-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 20px;
+      margin-bottom: 22px;
+    }
+    .section-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+    .section-title { margin: 0; font-size: 16px; color: #fff; }
+    .section-desc { margin: 4px 0 0 0; font-size: 13px; color: var(--muted); }
+
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+    @media (max-width: 920px) { .grid-2 { grid-template-columns: 1fr; } }
+
+    .controls { display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+    input {
+      flex: 1;
+      min-width: 140px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 10px 12px;
+      border-radius: 6px;
+      font-size: 13px;
+    }
+    button {
+      background: var(--accent);
+      color: #031510;
+      border: none;
+      padding: 10px 16px;
+      border-radius: 6px;
+      font-weight: 700;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    button:hover { opacity: 0.9; }
+
+    .presets { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; align-items: center; }
+    .presets-label { font-size: 12px; color: var(--muted); margin-right: 4px; }
+    .chip {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .chip:hover { border-color: var(--accent); color: var(--accent); }
+
+    .badge {
+      display: inline-block;
+      padding: 4px 9px;
+      border-radius: 5px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+      margin-right: 6px;
+      margin-bottom: 4px;
+    }
+    .badge-ok { background: var(--accent-soft); color: #36e8be; border: 1px solid #0e6b54; }
+    .badge-danger { background: var(--danger-soft); color: #ff8585; border: 1px solid #7c2329; }
+    .badge-warn { background: var(--warn-soft); color: var(--warn); border: 1px solid #755b14; }
+    .badge-info { background: #132842; color: var(--blue); border: 1px solid #224b7a; }
+
+    .verdict {
+      border-radius: 8px;
+      padding: 14px 16px;
+      margin: 12px 0;
+      font-size: 13.5px;
+    }
+    .verdict-ok { background: rgba(0, 184, 148, 0.10); border-left: 4px solid var(--accent); }
+    .verdict-warn { background: rgba(242, 201, 76, 0.10); border-left: 4px solid var(--warn); }
+    .verdict-danger { background: rgba(255, 92, 92, 0.12); border-left: 4px solid var(--danger); }
+    .verdict strong { display: block; margin-bottom: 4px; font-size: 14px; }
+
+    .kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 10px; margin: 12px 0; }
+    .kpi {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .kpi-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.4px; }
+    .kpi-val { font-size: 18px; font-weight: 700; color: #fff; margin-top: 2px; }
+    .kpi-help { font-size: 11px; color: var(--muted); margin-top: 3px; }
+
+    .price-bar-wrap {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px;
+      margin: 12px 0;
+    }
+    .price-track {
+      height: 12px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #ff5c5c 0%, #00b894 35%, #4ea7fc 65%, #f2c94c 100%);
+      position: relative;
+      margin: 10px 0 12px;
+    }
+    .price-labels { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
+    .price-labels strong { color: #fff; display: block; }
+
+    .factor-list { display: grid; gap: 10px; margin-top: 12px; }
+    .factor-item {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+    }
+    .factor-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 13px; }
+    .factor-explain { font-size: 12px; color: var(--muted); margin: 4px 0 8px; }
+    .bar-bg { height: 7px; background: #1c2633; border-radius: 999px; overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 999px; }
+
+    .alert-card {
+      background: var(--bg);
+      border: 1px solid #1b4d42;
+      border-radius: 8px;
+      padding: 14px 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    details { margin-top: 12px; }
+    summary {
+      cursor: pointer;
+      font-size: 12px;
+      color: var(--muted);
+      user-select: none;
+    }
+    summary:hover { color: var(--accent); }
+    pre {
+      background: #070a0f;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 12px;
+      overflow: auto;
+      font-size: 11.5px;
+      color: #b7c6d8;
+      margin-top: 8px;
+    }
+
+    .glossary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-top: 10px; }
+    .gloss-item { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px; font-size: 12.5px; }
+    .gloss-item strong { color: var(--accent); display: block; margin-bottom: 4px; }
+    .gloss-item span { color: var(--muted); }
   </style>
 </head>
 <body>
   <div class="wrap">
     <header>
       <div>
-        <h1>B2G INTELLIGENCE TERMINAL</h1>
-        <div class="sub">ClickHouse OLAP + PostgreSQL Receita/CEIS · Raio-X Determinístico</div>
+        <h1 class="mono">B2G INTELLIGENCE TERMINAL</h1>
+        <div class="subtitle">
+          Painel de decisão para empresas que vendem para prefeituras, estados e governo federal (<strong>B2G = Business-to-Government</strong>).
+          Cruza dados públicos oficiais em milissegundos para evitar prejuízo no preço e calote no caixa.
+        </div>
       </div>
-      <span class="badge badge-ok">LIVE</span>
+      <div>
+        <span class="badge badge-ok">MOTOR AO VIVO</span>
+        <span class="badge badge-info">CLICKHOUSE + POSTGRES + REDPANDA</span>
+      </div>
     </header>
 
-    <div class="grid">
-      <section class="card">
-        <h2>Raio-X de Concorrente (CNPJ)</h2>
-        <div class="row">
-          <input id="cnpjInput" placeholder="Ex: 33444555000103" value="33444555000103" />
-          <button onclick="searchCompetitor()">Consultar</button>
+    <!-- Guia rápido para quem não conhece licitações -->
+    <section class="guide-banner">
+      <h2>Como funciona uma venda para o governo (e o que este sistema resolve)?</h2>
+      <div class="pillars">
+        <div class="pillar">
+          <strong>1. Quanto cobrar para ganhar sem prejuízo?</strong>
+          <span>Em um pregão (leilão reverso do governo), vence quem der o menor preço. A <b>Curva de Preço</b> mostra por quanto aquele produto realmente fechou em licitações passadas.</span>
         </div>
-        <div id="compBadges" style="margin-bottom:10px;"></div>
-        <div id="compKpis" class="kpi"></div>
-        <pre id="compOut">Digite um CNPJ para cruzar PNCP + Receita Federal + CEIS/CNEP...</pre>
+        <div class="pillar">
+          <strong>2. Quem é meu concorrente na disputa?</strong>
+          <span>Microempresas (<b>ME/EPP</b>) têm privilégios por lei. E empresas punidas no <b>CEIS</b> estão proibidas de licitar — se aparecerem, você pode desclassificá-las.</span>
+        </div>
+        <div class="pillar">
+          <strong>3. A prefeitura tem dinheiro para pagar?</strong>
+          <span>Ganhar o contrato e levar calote quebra distribuidoras. O <b>Score de Liquidez</b> audita o balanço contábil oficial da prefeitura (<b>SICONFI / Tesouro</b>) antes de você entrar.</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- SEÇÃO 1: RADAR DE OPORTUNIDADES QUALIFICADAS (OS 3 PILARES JUNTOS) -->
+    <section class="section-card">
+      <div class="section-head">
+        <div>
+          <h2 class="section-title">1. Radar de Oportunidades Qualificadas (Os 3 Pilares Juntos)</h2>
+          <p class="section-desc">
+            Em vez de procurar editais manualmente, o cliente cadastra seu catálogo de produtos + custo + margem mínima + nota fiscal mínima.
+            O motor filtra automaticamente o que <b>dá lucro</b> e <b>tem prefeitura boa pagadora</b> — bloqueando armadilhas.
+          </p>
+        </div>
+        <button onclick="loadAlerts()">Atualizar Radar</button>
+      </div>
+      <div id="alertsBox">Carregando oportunidades qualificadas...</div>
+      <details>
+        <summary>Ver JSON técnico retornado por GET /api/v1/tenants/demo-farma/alerts</summary>
+        <pre id="alertsJson" class="mono"></pre>
+      </details>
+    </section>
+
+    <!-- SEÇÃO 2 e 3 LADO A LADO -->
+    <div class="grid-2">
+      <!-- CURVA DE PREÇO -->
+      <section class="section-card">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">2. Curva de Preço Real (Quanto dar de lance?)</h2>
+            <p class="section-desc">
+              Mostra o histórico real de preços <b>vencedores</b> (homologados) de um produto pelo código oficial <b>CATMAT</b>.
+            </p>
+          </div>
+        </div>
+
+        <div class="presets">
+          <span class="presets-label">Exemplos:</span>
+          <button class="chip" onclick="runCurvePreset('267203','SP')">Dipirona 500mg (SP)</button>
+          <button class="chip" onclick="runCurvePreset('268236','SP')">Soro Fisiológico 0,9% (SP)</button>
+        </div>
+
+        <div class="controls">
+          <input id="catmatInput" class="mono" placeholder="Código CATMAT (ex: 267203)" value="267203" />
+          <input id="ufInput" class="mono" style="max-width:74px;" placeholder="UF" value="SP" />
+          <button onclick="searchCurve()">Analisar Preço</button>
+        </div>
+
+        <div id="curveVerdict"></div>
+        <div id="curveVisual"></div>
+        <div id="curveKpis" class="kpi-row"></div>
+
+        <details>
+          <summary>Ver JSON técnico da API (ClickHouse OLAP)</summary>
+          <pre id="curveOut" class="mono"></pre>
+        </details>
       </section>
 
-      <section class="card">
-        <h2>Curva de Preço Homologado (CATMAT)</h2>
-        <div class="row">
-          <input id="catmatInput" placeholder="CATMAT (ex: 267203)" value="267203" />
-          <input id="ufInput" style="max-width:78px;" placeholder="UF" value="SP" />
-          <button onclick="searchCurve()">Analisar</button>
+      <!-- RAIO-X DE CONCORRENTE -->
+      <section class="section-card">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">3. Raio-X de Concorrente (Quem disputa comigo?)</h2>
+            <p class="section-desc">
+              Cruza o histórico de vitórias no governo (<b>PNCP</b>) com cadastro da <b>Receita Federal</b> e lista de punidos (<b>CEIS</b>).
+            </p>
+          </div>
         </div>
-        <div id="curveKpis" class="kpi"></div>
-        <pre id="curveOut">Digite um código CATMAT para calcular p25 / mediana / p75...</pre>
+
+        <div class="presets">
+          <span class="presets-label">Exemplos:</span>
+          <button class="chip" onclick="runCompPreset('33444555000103')">Saúde Sul EPP (Com Alerta CEIS)</button>
+          <button class="chip" onclick="runCompPreset('11222333000181')">Farma Paulista ME (Limpa)</button>
+          <button class="chip" onclick="runCompPreset('22333444000192')">MedHosp SA (Grande Porte)</button>
+        </div>
+
+        <div class="controls">
+          <input id="cnpjInput" class="mono" placeholder="CNPJ (14 dígitos)" value="33444555000103" />
+          <button onclick="searchCompetitor()">Investigar CNPJ</button>
+        </div>
+
+        <div id="compBadges"></div>
+        <div id="compVerdict"></div>
+        <div id="compKpis" class="kpi-row"></div>
+
+        <details>
+          <summary>Ver JSON técnico da API (ClickHouse + PostgreSQL)</summary>
+          <pre id="compOut" class="mono"></pre>
+        </details>
       </section>
     </div>
 
-    <section class="card" style="margin-top:20px;">
-      <h2>Score de Liquidez & Risco de Calote do Município (SICONFI / CAPAG / IBGE)</h2>
-      <div class="row">
-        <input id="ibgeInput" placeholder="Código IBGE 7 dígitos (ex: 3550308 SP, 3106200 BH, 2999999 Estresse)" value="2999999" />
-        <button onclick="searchFiscal()">Avaliar Risco</button>
+    <!-- SEÇÃO 4: SCORE DE LIQUIDEZ MUNICIPAL -->
+    <section class="section-card">
+      <div class="section-head">
+        <div>
+          <h2 class="section-title">4. Score de Liquidez & Risco de Calote do Município (A prefeitura vai pagar?)</h2>
+          <p class="section-desc">
+            Nota determinística de <b>0 a 100</b> calculada sobre dados contábeis oficiais do <b>Tesouro Nacional (SICONFI / CAPAG)</b> e <b>IBGE</b>.
+            Cada ponto da nota é 100% explicável e auditável abaixo.
+          </p>
+        </div>
       </div>
-      <div id="fiscalBadges" style="margin-bottom:10px;"></div>
-      <div id="fiscalKpis" class="kpi"></div>
-      <pre id="fiscalOut">Digite um código IBGE para auditar Restos a Pagar, Cobertura de Caixa, CAPAG e LRF...</pre>
+
+      <div class="presets">
+        <span class="presets-label">Teste 3 cenários reais:</span>
+        <button class="chip" onclick="runFiscalPreset('3550308')">São Paulo/SP (Nota 97 · Baixo Risco)</button>
+        <button class="chip" onclick="runFiscalPreset('3106200')">Belo Horizonte/MG (Nota 70 · Moderado)</button>
+        <button class="chip" onclick="runFiscalPreset('2999999')">Município Estresse (Nota 3 · Alto Risco de Calote)</button>
+      </div>
+
+      <div class="controls">
+        <input id="ibgeInput" class="mono" placeholder="Código IBGE 7 dígitos (ex: 3550308)" value="2999999" />
+        <button onclick="searchFiscal()">Auditar Município</button>
+      </div>
+
+      <div id="fiscalBadges"></div>
+      <div id="fiscalVerdict"></div>
+      <div id="fiscalKpis" class="kpi-row"></div>
+      <div id="fiscalFactors" class="factor-list"></div>
+
+      <details>
+        <summary>Ver JSON técnico da API (SICONFI / ClickHouse)</summary>
+        <pre id="fiscalOut" class="mono"></pre>
+      </details>
+    </section>
+
+    <!-- GLOSSÁRIO RÁPIDO -->
+    <section class="section-card">
+      <details open>
+        <summary style="font-size:14px; font-weight:700; color:#fff;">Glossário Rápido de Licitações Públicas (para leigos)</summary>
+        <div class="glossary-grid">
+          <div class="gloss-item">
+            <strong>PNCP</strong>
+            <span>Portal Nacional de Contratações Públicas. O "diário oficial central" onde quase todas as prefeituras, estados e órgãos federais publicam editais e quem venceu.</span>
+          </div>
+          <div class="gloss-item">
+            <strong>CATMAT</strong>
+            <span>Catálogo de Materiais do Governo. Um código numérico padrão (como um SKU nacional) para identificar exatamente o produto (ex: <code>267203</code> = Dipirona 500mg).</span>
+          </div>
+          <div class="gloss-item">
+            <strong>P25 / Mediana / P75</strong>
+            <span>Estatística dos preços vencedores: <b>P25</b> é o preço dos 25% lances mais agressivos; <b>Mediana</b> é o preço típico de mercado; <b>P75</b> é a faixa mais folgada de margem.</span>
+          </div>
+          <div class="gloss-item">
+            <strong>ME / EPP (Lei 123/2006)</strong>
+            <span>Microempresa e Empresa de Pequeno Porte. Em licitações, elas têm direito de cobrir o lance de uma empresa grande mesmo ficando até 5% mais caras ("empate ficto").</span>
+          </div>
+          <div class="gloss-item">
+            <strong>CEIS / CNEP</strong>
+            <span>Cadastro oficial de empresas punidas pelo governo (CGU). Quem está no CEIS está proibido de fechar contrato público durante o período da sanção.</span>
+          </div>
+          <div class="gloss-item">
+            <strong>Restos a Pagar (RAP) & CAPAG</strong>
+            <span><b>RAP Processados</b> são contas de fornecedores que já entregaram e a prefeitura ainda não pagou. <b>CAPAG</b> é a nota de crédito (A até D) dada pelo Tesouro Nacional ao município.</span>
+          </div>
+        </div>
+      </details>
     </section>
   </div>
 
   <script>
-    async function searchCompetitor() {
-      const cnpj = document.getElementById('cnpjInput').value.trim();
-      const res = await fetch('/api/v1/competitors/' + encodeURIComponent(cnpj));
+    const fmtBRL = (v, dec = 2) => 'R$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+
+    const factorHelp = {
+      "Restos a Pagar Processados / RCL": "Mede quanto da receita anual da prefeitura já está comprometido com contas vencidas e não pagas a fornecedores. Quanto menor, melhor.",
+      "Cobertura de Caixa (Caixa Liquido / RAP)": "Mostra quantas vezes o dinheiro livre em caixa hoje cobre as dívidas já vencidas. Abaixo de 1.0x significa que falta caixa para pagar quem já entregou.",
+      "Nota CAPAG (Capacidade de Pagamento)": "Nota oficial de crédito (A até D) calculada pelo Tesouro Nacional com base em endividamento, poupança e liquidez.",
+      "Comprometimento com Pessoal (LRF)": "Percentual da receita gasto com folha de pagamento. Acima de 48,6% entra em alerta; acima de 54% estoura a Lei de Responsabilidade Fiscal e trava pagamentos."
+    };
+
+    async function loadAlerts() {
+      const box = document.getElementById('alertsBox');
+      const res = await fetch('/api/v1/tenants/demo-farma/alerts');
       const data = await res.json();
-      const badges = document.getElementById('compBadges');
-      const kpis = document.getElementById('compKpis');
-      badges.innerHTML = '';
-      kpis.innerHTML = '';
-      if (res.ok) {
-        const porte = data.perfil_receita_ceis?.cadastro?.porte || (data.historico_pncp.is_me_epp ? 'ME/EPP' : 'DEMAIS');
-        badges.innerHTML += `<span class="badge badge-warn">PORTE: ${porte}</span>`;
-        if (data.perfil_receita_ceis?.tem_sancao) {
-          badges.innerHTML += `<span class="badge badge-danger">ALERTA CEIS (${data.perfil_receita_ceis.sancoes_ceis.length})</span>`;
-        } else {
-          badges.innerHTML += `<span class="badge badge-ok">CEIS LIMPO</span>`;
-        }
-        kpis.innerHTML = `
-          <div>Itens Ganhos<strong>${data.historico_pncp.itens_ganhos}</strong></div>
-          <div>Volume Total<strong>R$ ${Number(data.historico_pncp.valor_total || 0).toLocaleString('pt-BR', {minimumFractionDigits:2})}</strong></div>
-          <div>Latência<strong>${data.query_ms.toFixed(1)} ms</strong></div>`;
+      document.getElementById('alertsJson').textContent = JSON.stringify(data, null, 2);
+      if (!res.ok || !data.alerts || data.alerts.length === 0) {
+        box.innerHTML = '<div class="verdict verdict-warn"><strong>Nenhum alerta ativo no momento.</strong>Cadastre SKUs no catálogo do cliente para receber oportunidades filtradas.</div>';
+        return;
       }
-      document.getElementById('compOut').textContent = JSON.stringify(data, null, 2);
+      box.innerHTML = data.alerts.map(a => `
+        <div class="alert-card">
+          <div>
+            <span class="badge badge-ok">OPORTUNIDADE APROVADA</span>
+            <span class="badge badge-info">${a.motivo_match}</span>
+            <span class="badge badge-ok">SCORE FISCAL: ${Number(a.score_fiscal).toFixed(1)}/100</span>
+            <div style="font-size:15px; font-weight:700; margin-top:6px;">${a.descricao_item}</div>
+            <div style="font-size:13px; color:var(--muted); margin-top:4px;">
+              Edital <span class="mono">${a.numero_controle_pncp}</span> · Município IBGE <span class="mono">${a.codigo_ibge}</span> (${a.uf}) · SKU <span class="mono">${a.sku_code}</span>
+            </div>
+            <div style="font-size:13px; margin-top:6px; color:#c8f3e8;">
+              O edital estima <b>${fmtBRL(a.preco_referencia)}</b> contra seu custo de <b>${fmtBRL(a.custo_unitario)}</b> → margem bruta estimada de <b>${Number(a.margem_estimada_pct).toFixed(1)}%</b> em prefeitura boa pagadora.
+            </div>
+          </div>
+          <div style="text-align:right;">
+            <div style="font-size:24px; font-weight:800; color:var(--accent);">${Number(a.margem_estimada_pct).toFixed(1)}%</div>
+            <div style="font-size:11px; color:var(--muted);">MARGEM ESTIMADA · ${data.query_ms.toFixed(1)} ms</div>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function runCurvePreset(catmat, uf) {
+      document.getElementById('catmatInput').value = catmat;
+      document.getElementById('ufInput').value = uf;
+      searchCurve();
     }
 
     async function searchCurve() {
@@ -106,39 +470,179 @@
       const uf = document.getElementById('ufInput').value.trim();
       const res = await fetch(`/api/v1/prices/curve?catmat=${encodeURIComponent(catmat)}&uf=${encodeURIComponent(uf)}`);
       const data = await res.json();
-      const kpis = document.getElementById('curveKpis');
-      kpis.innerHTML = '';
-      if (res.ok && data.curve) {
-        kpis.innerHTML = `
-          <div>P25<strong>R$ ${Number(data.curve.p25 || 0).toFixed(2)}</strong></div>
-          <div>Mediana<strong>R$ ${Number(data.curve.median || 0).toFixed(2)}</strong></div>
-          <div>P75<strong>R$ ${Number(data.curve.p75 || 0).toFixed(2)}</strong></div>
-          <div>Latência<strong>${data.query_ms.toFixed(1)} ms</strong></div>`;
-      }
       document.getElementById('curveOut').textContent = JSON.stringify(data, null, 2);
+
+      const vEl = document.getElementById('curveVerdict');
+      const visEl = document.getElementById('curveVisual');
+      const kpiEl = document.getElementById('curveKpis');
+
+      if (!res.ok || !data.curve || Number(data.curve.amostras) === 0) {
+        vEl.innerHTML = `<div class="verdict verdict-warn"><strong>Sem histórico para CATMAT ${catmat} (${uf || 'Brasil'})</strong>Tente os exemplos acima (267203 ou 268236 em SP).</div>`;
+        visEl.innerHTML = '';
+        kpiEl.innerHTML = '';
+        return;
+      }
+
+      const c = data.curve;
+      vEl.innerHTML = `
+        <div class="verdict verdict-ok">
+          <strong>Recomendação de Lance (${c.amostras} licitações vencidas em ${data.uf || 'BR'})</strong>
+          Para ter alta chance de vencer sem queimar margem, mire entre <b>${fmtBRL(c.p25)}</b> (faixa agressiva) e <b>${fmtBRL(c.median)}</b> (mediana do mercado). Acima de <b>${fmtBRL(c.p75)}</b> a chance de perder aumenta muito.
+        </div>`;
+
+      visEl.innerHTML = `
+        <div class="price-bar-wrap">
+          <div style="font-size:12px; color:var(--muted);">Faixa real de preços vencedores (unitário)</div>
+          <div class="price-track"></div>
+          <div class="price-labels">
+            <div>Mínimo<strong>${fmtBRL(c.min_price)}</strong></div>
+            <div>P25 (Agressivo)<strong>${fmtBRL(c.p25)}</strong></div>
+            <div>Mediana<strong>${fmtBRL(c.median)}</strong></div>
+            <div>P75 (Folgado)<strong>${fmtBRL(c.p75)}</strong></div>
+            <div>Máximo<strong>${fmtBRL(c.max_price)}</strong></div>
+          </div>
+        </div>`;
+
+      kpiEl.innerHTML = `
+        <div class="kpi"><div class="kpi-label">Amostras Reais</div><div class="kpi-val">${c.amostras}</div><div class="kpi-help">Itens homologados</div></div>
+        <div class="kpi"><div class="kpi-label">Volume Negociado</div><div class="kpi-val">${fmtBRL(c.total_volume, 0)}</div><div class="kpi-help">Total vendido no período</div></div>
+        <div class="kpi"><div class="kpi-label">Latência OLAP</div><div class="kpi-val">${data.query_ms.toFixed(1)} ms</div><div class="kpi-help">ClickHouse em tempo real</div></div>`;
+    }
+
+    function runCompPreset(cnpj) {
+      document.getElementById('cnpjInput').value = cnpj;
+      searchCompetitor();
+    }
+
+    async function searchCompetitor() {
+      const cnpj = document.getElementById('cnpjInput').value.trim();
+      const res = await fetch('/api/v1/competitors/' + encodeURIComponent(cnpj));
+      const data = await res.json();
+      document.getElementById('compOut').textContent = JSON.stringify(data, null, 2);
+
+      const badges = document.getElementById('compBadges');
+      const vEl = document.getElementById('compVerdict');
+      const kpiEl = document.getElementById('compKpis');
+
+      if (!res.ok) {
+        badges.innerHTML = '';
+        vEl.innerHTML = `<div class="verdict verdict-danger"><strong>CNPJ inválido</strong>${data.error || 'Informe 14 dígitos.'}</div>`;
+        kpiEl.innerHTML = '';
+        return;
+      }
+
+      const cad = data.perfil_receita_ceis?.cadastro;
+      const porte = cad?.porte || (data.historico_pncp.is_me_epp ? 'ME/EPP' : 'DEMAIS');
+      const temSancao = !!data.perfil_receita_ceis?.tem_sancao;
+      const nome = cad?.razao_social || data.historico_pncp.razao_social || 'Empresa sem nome cadastrado';
+
+      badges.innerHTML = `
+        <span class="badge badge-info">${nome}</span>
+        <span class="badge badge-warn">PORTE: ${porte}</span>
+        ${temSancao ? `<span class="badge badge-danger">ALERTA CEIS: PUNIDA (${data.perfil_receita_ceis.sancoes_ceis.length})</span>` : '<span class="badge badge-ok">CEIS LIMPO</span>'}`;
+
+      let msg = '';
+      let cls = 'verdict-ok';
+      if (temSancao) {
+        const s = data.perfil_receita_ceis.sancoes_ceis[0];
+        cls = 'verdict-danger';
+        msg = `<strong>Ação Comercial Recomendada: Oportunidade de Desclassificação & Market Share</strong>
+               Esta empresa está punida no CEIS (${s.tipo_sancao} — ${s.orgao_sancionador}). Se ela entrar num pregão com você, peça inabilitação imediata. Além disso, os contratos atuais dela tendem a ficar disponíveis na renovação.`;
+      } else if (porte === 'ME' || porte === 'EPP') {
+        cls = 'verdict-warn';
+        msg = `<strong>Atenção Estratégica: Concorrente com Benefício Legal (ME/EPP)</strong>
+               Pela Lei Complementar 123/2006, este concorrente tem direito ao "empate ficto": mesmo que o lance dele fique até 5% mais caro que o de uma empresa grande, ele pode cobrir na última rodada e levar o contrato.`;
+      } else {
+        cls = 'verdict-ok';
+        msg = `<strong>Perfil Regular de Grande Porte (Sem Benefício ME/EPP)</strong>
+               Empresa ativa na Receita Federal, sem sanções no CEIS e competindo em igualdade de condições no pregão (sem direito a empate ficto).`;
+      }
+      vEl.innerHTML = `<div class="verdict ${cls}">${msg}</div>`;
+
+      kpiEl.innerHTML = `
+        <div class="kpi"><div class="kpi-label">Itens Ganhos</div><div class="kpi-val">${data.historico_pncp.itens_ganhos}</div><div class="kpi-help">Vitórias no PNCP</div></div>
+        <div class="kpi"><div class="kpi-label">Volume Ganho</div><div class="kpi-val">${fmtBRL(data.historico_pncp.valor_total, 0)}</div><div class="kpi-help">Em ${data.historico_pncp.ufs_atuacao} estado(s)</div></div>
+        <div class="kpi"><div class="kpi-label">Capital Social</div><div class="kpi-val">${cad ? fmtBRL(cad.capital_social, 0) : '—'}</div><div class="kpi-help">Receita Federal · ${data.query_ms.toFixed(1)} ms</div></div>`;
+    }
+
+    function runFiscalPreset(ibge) {
+      document.getElementById('ibgeInput').value = ibge;
+      searchFiscal();
     }
 
     async function searchFiscal() {
       const ibge = document.getElementById('ibgeInput').value.trim();
       const res = await fetch('/api/v1/organs/' + encodeURIComponent(ibge) + '/fiscal');
       const data = await res.json();
-      const badges = document.getElementById('fiscalBadges');
-      const kpis = document.getElementById('fiscalKpis');
-      badges.innerHTML = '';
-      kpis.innerHTML = '';
-      if (res.ok && data.score) {
-        const s = data.score;
-        const cls = s.faixa_risco === 'BAIXO_RISCO' ? 'badge-ok' : (s.faixa_risco === 'RISCO_MODERADO' ? 'badge-warn' : 'badge-danger');
-        badges.innerHTML = `<span class="badge ${cls}">${s.faixa_risco}</span><span class="badge badge-warn">CAPAG: ${s.capag_nota}</span><span class="badge badge-ok">${s.municipio_nome}/${s.uf}</span>`;
-        kpis.innerHTML = `
-          <div>Score Liquidez<strong>${Number(s.score).toFixed(1)} / 100</strong></div>
-          <div>RAP / RCL<strong>${Number(s.rap_sobre_rcl_pct).toFixed(1)}%</strong></div>
-          <div>Cobertura Caixa<strong>${Number(s.cobertura_caixa).toFixed(2)}x</strong></div>
-          <div>Pessoal (LRF)<strong>${Number(s.despesa_pessoal_pct).toFixed(1)}%</strong></div>
-          <div>Latência<strong>${data.query_ms.toFixed(1)} ms</strong></div>`;
-      }
       document.getElementById('fiscalOut').textContent = JSON.stringify(data, null, 2);
+
+      const badges = document.getElementById('fiscalBadges');
+      const vEl = document.getElementById('fiscalVerdict');
+      const kpiEl = document.getElementById('fiscalKpis');
+      const facEl = document.getElementById('fiscalFactors');
+
+      if (!res.ok || !data.score) {
+        badges.innerHTML = '';
+        vEl.innerHTML = `<div class="verdict verdict-warn"><strong>Município não encontrado (${ibge})</strong>Use um dos 3 cenários de exemplo acima (3550308, 3106200 ou 2999999).</div>`;
+        kpiEl.innerHTML = '';
+        facEl.innerHTML = '';
+        return;
+      }
+
+      const s = data.score;
+      const isOk = s.faixa_risco === 'BAIXO_RISCO';
+      const isMod = s.faixa_risco === 'RISCO_MODERADO';
+      const bCls = isOk ? 'badge-ok' : (isMod ? 'badge-warn' : 'badge-danger');
+      const vCls = isOk ? 'verdict-ok' : (isMod ? 'verdict-warn' : 'verdict-danger');
+
+      badges.innerHTML = `
+        <span class="badge ${bCls}">${s.faixa_risco.replaceAll('_', ' ')}</span>
+        <span class="badge badge-info">${s.municipio_nome} / ${s.uf}</span>
+        <span class="badge badge-warn">CAPAG OFICIAL: ${s.capag_nota}</span>
+        <span class="badge badge-info">FÓRMULA ${s.formula_version}</span>`;
+
+      let texto = '';
+      if (isOk) {
+        texto = `<strong>Veredito: Prefeitura Boa Pagadora (Nota ${Number(s.score).toFixed(1)}/100)</strong>
+                 Caixa confortável (${Number(s.cobertura_caixa).toFixed(2)}x as dívidas vencidas), baixo estoque de contas atrasadas e folha dentro da lei. Seguro para disputar com margem competitiva.`;
+      } else if (isMod) {
+        texto = `<strong>Veredito: Atenção ao Fluxo de Caixa (Nota ${Number(s.score).toFixed(1)}/100)</strong>
+                 Prefeitura pagadora, mas com caixa mais apertado (${Number(s.cobertura_caixa).toFixed(2)}x) e folha próxima ao limite de alerta. Precifique considerando possível prazo de pagamento de 45–60 dias.`;
+      } else {
+        texto = `<strong>Veredito: PERIGO DE CALOTE — Evite ou Exija Margem de Risco (Nota ${Number(s.score).toFixed(1)}/100)</strong>
+                 Município com caixa negativo (${Number(s.cobertura_caixa).toFixed(2)}x), ${Number(s.rap_sobre_rcl_pct).toFixed(1)}% da receita presa em dívidas vencidas e folha estourando a LRF (${Number(s.despesa_pessoal_pct).toFixed(1)}%). Alto risco de entregar a mercadoria e não receber.`;
+      }
+      vEl.innerHTML = `<div class="verdict ${vCls}">${texto}</div>`;
+
+      kpiEl.innerHTML = `
+        <div class="kpi"><div class="kpi-label">Score de Liquidez</div><div class="kpi-val">${Number(s.score).toFixed(1)} / 100</div><div class="kpi-help">Auditável (${data.query_ms.toFixed(1)} ms)</div></div>
+        <div class="kpi"><div class="kpi-label">População (IBGE)</div><div class="kpi-val">${Number(s.populacao).toLocaleString('pt-BR')}</div><div class="kpi-help">PIB per capita ${fmtBRL(s.pib_per_capita, 0)}</div></div>
+        <div class="kpi"><div class="kpi-label">Contas Atrasadas</div><div class="kpi-val">${Number(s.rap_sobre_rcl_pct).toFixed(1)}%</div><div class="kpi-help">Restos a Pagar / RCL</div></div>
+        <div class="kpi"><div class="kpi-label">Cobertura de Caixa</div><div class="kpi-val">${Number(s.cobertura_caixa).toFixed(2)}x</div><div class="kpi-help">Caixa livre / dívida vencida</div></div>`;
+
+      const fatores = data.fatores || [];
+      facEl.innerHTML = fatores.map(f => {
+        const pct = Math.max(0, Math.min(100, Number(f.sub_score || 0)));
+        const color = pct >= 70 ? '#00b894' : (pct >= 45 ? '#f2c94c' : '#ff5c5c');
+        return `
+          <div class="factor-item">
+            <div class="factor-top">
+              <strong>${f.nome} <span style="color:var(--muted); font-weight:400;">(Peso ${(f.peso*100).toFixed(0)}% · Fonte: ${f.fonte})</span></strong>
+              <span class="mono"><b>${f.valor_medido}</b> → +${Number(f.contribuicao).toFixed(1)} pts</span>
+            </div>
+            <div class="factor-explain">${factorHelp[f.nome] || ''}</div>
+            <div class="bar-bg"><div class="bar-fill" style="width:${pct}%; background:${color};"></div></div>
+          </div>`;
+      }).join('');
     }
+
+    // Carrega todos os 4 painéis automaticamente ao abrir a página
+    window.addEventListener('DOMContentLoaded', () => {
+      loadAlerts();
+      searchCurve();
+      searchCompetitor();
+      searchFiscal();
+    });
   </script>
 </body>
 </html>
