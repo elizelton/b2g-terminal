@@ -1,0 +1,47 @@
+name: CI Integration (Redpanda, ClickHouse & Postgres)
+
+on:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ci-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integration-gate:
+    name: Integration & Budget Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache: false
+
+      - name: Start CI infrastructure (when provisioned)
+        run: |
+          if [ -f infra/docker-compose.yml ]; then
+            docker compose -f infra/docker-compose.yml --profile ci up -d --wait
+          else
+            echo "[INFO] infra/docker-compose.yml ainda nao provisionado (ver SPE-15) — pulando startup de infra"
+          fi
+
+      - name: Run integration tests (including idempotency)
+        run: make test-integration
+
+      - name: Verify hardware memory budget
+        run: make verify-budget
+
+      - name: Teardown CI infrastructure
+        if: always()
+        run: |
+          if [ -f infra/docker-compose.yml ]; then
+            docker compose -f infra/docker-compose.yml --profile ci down -v
+          fi

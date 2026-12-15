@@ -26,15 +26,17 @@ Todas as junções entre bases públicas devem respeitar exatamente estas chaves
 
 ---
 
-## 3. Fluxo Obrigatório de Execução de uma Issue
+## 3. Fluxo Obrigatório de Execução de uma Issue (Paridade Local ↔ CI)
 1. **Nunca codifique sem Spec aprovada** (verifique a issue no Linear e `/docs/specs/`).
-2. **Crie/use a branch da issue** (ex: `elizeltonls/spe-XX-...`). Nunca commite direto na `main` em tarefas de feature/infra.
-3. **Implemente em loop fechado:** código → `make lint` → `make test-unit` → `make test-integration` → `make verify`.
-4. **Atualize o Linear:** poste um comentário estruturado na issue contendo:
-   - Arquivos alterados (resumo objetivo)
-   - Saída do `make verify`
+2. **Crie/use a branch da issue** (ex: `elizeltonls/spe-XX-...`). **Nunca faça push direto na `main`** em tarefas de feature/infra.
+3. **Implemente em loop fechado local:** código → `make verify` (guardrails + lint + unit) → `make test-integration` (quando aplicável).
+4. **Abra Pull Request com referência à issue:** `gh pr create` com `SPE-XX` no título (exigido pelo `ci-fast.yml`).
+5. **Autocorreção via CI:** monitore `gh pr checks`. Se `ci-fast` ou `ci-integration` falhar, leia o log com `gh run view --log-failed`, corrija e dê push até ficar 100% verde — sem escalar erro de CI para o humano.
+6. **Atualize o Linear:** com o CI 100% verde, poste um comentário estruturado na issue contendo:
+   - Link do PR e resumo objetivo dos arquivos alterados
+   - Evidência do `make verify` + CI verde
    - Evidência de idempotência / consumo de recursos (quando aplicável)
-   - Mova a issue para `In Review`.
+   - Mova a issue para `In Review` (o merge na `main` é o gate humano).
 
 ---
 

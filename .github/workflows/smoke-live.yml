@@ -1,0 +1,25 @@
+name: Smoke Live (Public APIs Contract Check)
+
+on:
+  schedule:
+    # 09:00 UTC = 06:00 BRT (diário)
+    - cron: '0 9 * * *'
+  workflow_dispatch:
+
+jobs:
+  smoke-live:
+    name: Live API Contract Check (PNCP / SICONFI)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache: false
+
+      - name: Run live smoke tests
+        run: make smoke-live

@@ -1,0 +1,56 @@
+name: Release (Build & Publish to GHCR)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish-images:
+    name: Build & Push Container Images
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Discover service Dockerfiles
+        id: discover
+        run: |
+          FILES=$(find cmd -maxdepth 2 -name 'Dockerfile' 2>/dev/null || true)
+          if [ -z "$FILES" ]; then
+            echo "has_images=false" >> "$GITHUB_OUTPUT"
+            echo "[INFO] Nenhum Dockerfile encontrado em cmd/*/Dockerfile ainda — release em modo no-op."
+          else
+            echo "has_images=true" >> "$GITHUB_OUTPUT"
+            echo "Found Dockerfiles: $FILES"
+          fi
+
+      - name: Log in to GitHub Container Registry
+        if: steps.discover.outputs.has_images == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push service images
+        if: steps.discover.outputs.has_images == 'true'
+        env:
+          REPO_LOWER: ${{ github.repository }}
+          GIT_SHA: ${{ github.sha }}
+        run: |
+          REPO_LOWER=$(echo "$REPO_LOWER" | tr '[:upper:]' '[:lower:]')
+          for df in $(find cmd -maxdepth 2 -name 'Dockerfile'); do
+            SERVICE=$(basename "$(dirname "$df")")
+            IMAGE="ghcr.io/${REPO_LOWER}/${SERVICE}"
+            echo "Building ${IMAGE}:${GIT_SHA}"
+            docker build -f "$df" -t "${IMAGE}:${GIT_SHA}" -t "${IMAGE}:latest" .
+            docker push "${IMAGE}:${GIT_SHA}"
+            docker push "${IMAGE}:latest"
+          done
