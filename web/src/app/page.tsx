@@ -1,12 +1,24 @@
-import { ModulePlaceholder } from "@/components/layout/module-placeholder";
+import { Suspense } from "react";
+import { RegionalRadar } from "@/components/radar/regional-radar";
+import { Skeleton } from "@/components/ui/skeleton";
 
 export default function HomePage() {
   return (
-    <ModulePlaceholder
-      title="Radar Regional · Campos Gerais (PR)"
-      question="O que abriu hoje na região que merece meu clique? (KPIs clicáveis + Abas Abertos/Pré-Edital + Tabela de Triagem com Drawer Master-Detail)."
-      endpoint="GET /api/v1/region/tenders"
-      issue="SPE-39 · M6.1"
-    />
+    <Suspense
+      fallback={
+        <div className="flex flex-col gap-4">
+          <Skeleton className="h-10 w-80" />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <Skeleton className="h-28 w-full" />
+            <Skeleton className="h-28 w-full" />
+            <Skeleton className="h-28 w-full" />
+            <Skeleton className="h-28 w-full" />
+          </div>
+          <Skeleton className="h-96 w-full" />
+        </div>
+      }
+    >
+      <RegionalRadar />
+    </Suspense>
   );
 }

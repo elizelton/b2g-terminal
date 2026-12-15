@@ -1,0 +1,660 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
+import {
+  flexRender,
+  getCoreRowModel,
+  getSortedRowModel,
+  useReactTable,
+  type ColumnDef,
+  type SortingState,
+} from "@tanstack/react-table";
+import {
+  AlertTriangle,
+  ArrowUpDown,
+  CalendarClock,
+  Clock,
+  FileText,
+  Landmark,
+  MapPin,
+  Radar,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  TrendingUp,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { KPICard } from "@/components/ui/kpi-card";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { b2gApi, type RegionalTenderRow } from "@/lib/api";
+import {
+  formatBRL,
+  formatCompactBRL,
+  formatDateBR,
+  formatInteger,
+} from "@/lib/format";
+import { cn } from "@/lib/utils";
+
+const CAMPOS_GERAIS_CITIES = [
+  { ibge: "", label: "Todos · PR" },
+  { ibge: "4119905", label: "Ponta Grossa" },
+  { ibge: "4104907", label: "Castro" },
+  { ibge: "4104659", label: "Carambeí" },
+];
+
+type TabMode = "open" | "pre-edital";
+type QuickChip = "all" | "high_value" | "homologated";
+
+export function RegionalRadar() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const tab: TabMode =
+    searchParams.get("tab") === "pre-edital" ? "pre-edital" : "open";
+  const uf = (searchParams.get("uf") || "PR").toUpperCase();
+  const ibge = searchParams.get("ibge") || "";
+  const urlQuery = searchParams.get("q") || "";
+  const modalidade = searchParams.get("mod") || "";
+  const chip = (searchParams.get("chip") as QuickChip) || "all";
+
+  const [searchDraft, setSearchDraft] = useState(urlQuery);
+  const [sorting, setSorting] = useState<SortingState>([
+    { id: "valor_total_estimado", desc: true },
+  ]);
+  const [selectedIndex, setSelectedIndex] = useState(0);
+
+  const updateParams = useCallback(
+    (patch: Record<string, string>) => {
+      const next = new URLSearchParams(searchParams.toString());
+      for (const [k, v] of Object.entries(patch)) {
+        if (!v || v === "all") {
+          next.delete(k);
+        } else {
+          next.set(k, v);
+        }
+      }
+      const qs = next.toString();
+      router.replace(qs ? `/?${qs}` : "/", { scroll: false });
+    },
+    [router, searchParams],
+  );
+
+  // Sync draft when URL changes externally
+  useEffect(() => {
+    setSearchDraft(urlQuery);
+  }, [urlQuery]);
+
+  // Debounce search -> URL (250ms)
+  useEffect(() => {
+    if (searchDraft === urlQuery) return;
+    const t = setTimeout(() => {
+      updateParams({ q: searchDraft.trim() });
+    }, 250);
+    return () => clearTimeout(t);
+  }, [searchDraft, urlQuery, updateParams]);
+
+  const tendersQuery = useQuery({
+    queryKey: ["region-tenders", uf, ibge, urlQuery],
+    queryFn: () => b2gApi.regionTenders({ uf, ibge, q: urlQuery, limit: 100 }),
+  });
+
+  const preEditalQuery = useQuery({
+    queryKey: ["pre-edital-expiring", uf],
+    queryFn: () => b2gApi.expiringContracts({ uf, days: 120 }),
+  });
+
+  const rawTenders = useMemo(
+    () => tendersQuery.data?.tenders ?? [],
+    [tendersQuery.data],
+  );
+
+  const modalidades = useMemo(() => {
+    const set = new Set<string>();
+    for (const row of rawTenders) {
+      if (row.modalidade_nome) set.add(row.modalidade_nome);
+    }
+    return Array.from(set).sort();
+  }, [rawTenders]);
+
+  const filteredTenders = useMemo(() => {
+    return rawTenders.filter((row) => {
+      if (modalidade && row.modalidade_nome !== modalidade) return false;
+      if (chip === "high_value" && row.valor_total_estimado < 500_000) return false;
+      if (chip === "homologated" && row.valor_total_homologado <= 0) return false;
+      return true;
+    });
+  }, [rawTenders, modalidade, chip]);
+
+  // Keyboard navigation j / k / "/"
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.tagName === "SELECT";
+      if (inInput) return;
+
+      if (e.key === "/") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.key === "j") {
+        e.preventDefault();
+        setSelectedIndex((i) => Math.min(i + 1, Math.max(filteredTenders.length - 1, 0)));
+      } else if (e.key === "k") {
+        e.preventDefault();
+        setSelectedIndex((i) => Math.max(i - 1, 0));
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [filteredTenders.length]);
+
+  const columns = useMemo<ColumnDef<RegionalTenderRow>[]>(
+    () => [
+      {
+        accessorKey: "orgao_razao_social",
+        header: "Órgão / Município",
+        cell: ({ row }) => (
+          <div className="flex items-center gap-2 min-w-[200px]">
+            <Landmark size={14} strokeWidth={1.5} className="shrink-0 text-text-muted" />
+            <div className="min-w-0">
+              <div className="truncate font-medium text-text-primary max-w-[260px]">
+                {row.original.orgao_razao_social}
+              </div>
+              <div className="font-mono-num text-[11px] text-text-muted">
+                {row.original.municipio_nome || "—"} · {row.original.uf} · {row.original.codigo_ibge}
+              </div>
+            </div>
+          </div>
+        ),
+      },
+      {
+        accessorKey: "objeto_compra",
+        header: "Objeto da Contratação",
+        cell: ({ row }) => (
+          <div className="max-w-[420px]">
+            <div className="truncate text-text-primary" title={row.original.objeto_compra}>
+              {row.original.objeto_compra}
+            </div>
+            <div className="mt-0.5 flex items-center gap-1.5 font-mono-num text-[11px] text-text-muted">
+              <span>{row.original.numero_controle_pncp}</span>
+            </div>
+          </div>
+        ),
+      },
+      {
+        accessorKey: "modalidade_nome",
+        header: "Modalidade",
+        cell: ({ row }) => (
+          <Badge variant="neutral">{row.original.modalidade_nome || "—"}</Badge>
+        ),
+      },
+      {
+        accessorKey: "valor_total_estimado",
+        header: () => (
+          <span className="inline-flex items-center justify-end gap-1">
+            Estimado
+            <ArrowUpDown size={11} strokeWidth={1.5} />
+          </span>
+        ),
+        meta: { numeric: true },
+        cell: ({ row }) => (
+          <div>
+            <div className="font-mono-num font-medium text-text-primary">
+              {formatBRL(row.original.valor_total_estimado)}
+            </div>
+            {row.original.valor_total_homologado > 0 ? (
+              <div className="font-mono-num text-[10px] text-positive">
+                Homol. {formatCompactBRL(row.original.valor_total_homologado)}
+              </div>
+            ) : null}
+          </div>
+        ),
+      },
+      {
+        accessorKey: "data_publicacao",
+        header: () => (
+          <span className="inline-flex items-center justify-end gap-1">
+            Publicação
+            <ArrowUpDown size={11} strokeWidth={1.5} />
+          </span>
+        ),
+        meta: { numeric: true },
+        cell: ({ row }) => (
+          <span className="inline-flex items-center gap-1 font-mono-num text-text-secondary">
+            <Clock size={12} strokeWidth={1.5} className="text-text-muted" />
+            {formatDateBR(row.original.data_publicacao)}
+          </span>
+        ),
+      },
+    ],
+    [],
+  );
+
+  const table = useReactTable({
+    data: filteredTenders,
+    columns,
+    state: { sorting },
+    onSortingChange: setSorting,
+    getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+  });
+
+  const kpis = tendersQuery.data?.kpis;
+  const totalEditais = Number(kpis?.total_editais ?? 0);
+  const volumeEstimado = kpis?.volume_estimado ?? 0;
+  const ticketMedio = totalEditais > 0 ? volumeEstimado / totalEditais : 0;
+  const expiringList = preEditalQuery.data?.contracts ?? [];
+  const ceisOrphansCount = expiringList.filter((c) => c.contrato_orfao_ceis).length;
+
+  return (
+    <div className="flex flex-col gap-4">
+      {/* Header + Abas Operacionais (1 Tela = 1 Pergunta) */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <span className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border-default bg-surface">
+            <Radar size={16} strokeWidth={1.5} className="text-action" />
+          </span>
+          <div>
+            <h1 className="text-lg font-semibold leading-tight tracking-[-0.02em] text-text-primary">
+              Radar Regional · Campos Gerais ({uf})
+            </h1>
+            <span className="font-mono-num text-[11px] text-text-muted">
+              TRIAGEM DE OPORTUNIDADES · TECLAS j/k NAVEGAM · / BUSCA
+            </span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {/* Abas: Editais Abertos | Pré-Edital & CEIS */}
+          <div className="inline-flex rounded-md border border-border-default bg-surface p-0.5">
+            <button
+              type="button"
+              onClick={() => updateParams({ tab: "" })}
+              className={cn(
+                "inline-flex h-7 items-center gap-1.5 rounded px-2.5 text-[12px] font-medium transition-colors cursor-pointer",
+                tab === "open"
+                  ? "bg-elevated text-text-primary"
+                  : "text-text-secondary hover:text-text-primary",
+              )}
+            >
+              <FileText size={13} strokeWidth={1.5} />
+              Editais Abertos
+              <span className="font-mono-num text-[11px] text-text-muted">
+                {formatInteger(totalEditais)}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => updateParams({ tab: "pre-edital" })}
+              className={cn(
+                "inline-flex h-7 items-center gap-1.5 rounded px-2.5 text-[12px] font-medium transition-colors cursor-pointer",
+                tab === "pre-edital"
+                  ? "bg-elevated text-text-primary"
+                  : "text-text-secondary hover:text-text-primary",
+              )}
+            >
+              <CalendarClock size={13} strokeWidth={1.5} />
+              Pré-Edital & CEIS
+              <span className="font-mono-num text-[11px] text-warning">
+                {formatInteger(expiringList.length)}
+              </span>
+            </button>
+          </div>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              void tendersQuery.refetch();
+              void preEditalQuery.refetch();
+            }}
+          >
+            <RefreshCw
+              size={13}
+              strokeWidth={1.5}
+              className={tendersQuery.isFetching ? "animate-spin" : undefined}
+            />
+            Atualizar
+          </Button>
+        </div>
+      </div>
+
+      {/* 4 KPIs Clicáveis */}
+      <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {tendersQuery.isLoading ? (
+          Array.from({ length: 4 }).map((_, idx) => (
+            <div
+              key={idx}
+              className="flex flex-col gap-2 rounded-md border border-border-default bg-surface p-4"
+            >
+              <Skeleton className="h-3 w-24" />
+              <Skeleton className="h-7 w-32" />
+              <Skeleton className="h-3 w-28" />
+            </div>
+          ))
+        ) : (
+          <>
+            <KPICard
+              label="Volume Estimado"
+              value={formatCompactBRL(volumeEstimado)}
+              title={formatBRL(volumeEstimado)}
+              meta={`${formatInteger(Number(kpis?.orgaos_ativos ?? 0))} órgãos · ${formatInteger(Number(kpis?.municipios_ativos ?? 0))} mun.`}
+              icon={Landmark}
+              tone="action"
+              active={tab === "open" && chip === "high_value"}
+              onClick={() =>
+                updateParams({
+                  tab: "",
+                  chip: chip === "high_value" ? "all" : "high_value",
+                })
+              }
+            />
+            <KPICard
+              label="Editais no Período"
+              value={formatInteger(totalEditais)}
+              meta="Clique para limpar filtros"
+              icon={FileText}
+              tone="neutral"
+              active={tab === "open" && chip === "all" && !ibge && !modalidade}
+              onClick={() =>
+                updateParams({ tab: "", chip: "all", ibge: "", mod: "", q: "" })
+              }
+            />
+            <KPICard
+              label="Ticket Médio"
+              value={formatCompactBRL(ticketMedio)}
+              title={formatBRL(ticketMedio)}
+              meta={`Homol. ${formatCompactBRL(kpis?.volume_homologado ?? 0)}`}
+              icon={TrendingUp}
+              tone="positive"
+              active={tab === "open" && chip === "homologated"}
+              onClick={() =>
+                updateParams({
+                  tab: "",
+                  chip: chip === "homologated" ? "all" : "homologated",
+                })
+              }
+            />
+            <KPICard
+              label="Pré-Edital / Órfãos CEIS"
+              value={`${formatInteger(expiringList.length)} / ${formatInteger(ceisOrphansCount)}`}
+              meta="Vencendo em 120d · clique p/ abrir"
+              icon={ShieldAlert}
+              tone={ceisOrphansCount > 0 ? "critical" : "warning"}
+              active={tab === "pre-edital"}
+              onClick={() => updateParams({ tab: "pre-edital" })}
+            />
+          </>
+        )}
+      </section>
+
+      {/* Corpo Principal (~70% da viewport): Tabela de Triagem */}
+      {tab === "open" ? (
+        <Card>
+          <CardHeader className="flex-wrap gap-3 border-b border-border-default pb-3">
+            {/* Cidades + Chips rápidos */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <MapPin size={13} strokeWidth={1.5} className="text-text-muted mr-0.5" />
+              {CAMPOS_GERAIS_CITIES.map((c) => (
+                <button
+                  key={c.label}
+                  type="button"
+                  onClick={() => updateParams({ ibge: c.ibge })}
+                  className={cn(
+                    "h-7 rounded-md border px-2.5 text-[12px] transition-colors cursor-pointer",
+                    ibge === c.ibge
+                      ? "border-action/50 bg-action/12 font-medium text-action"
+                      : "border-border-default bg-canvas text-text-secondary hover:border-border-strong hover:text-text-primary",
+                  )}
+                >
+                  {c.label}
+                </button>
+              ))}
+
+              <span className="mx-1 h-4 w-px bg-border-default" />
+
+              {(
+                [
+                  { id: "all", label: "Todos" },
+                  { id: "high_value", label: "≥ R$ 500k" },
+                  { id: "homologated", label: "Com Homologado" },
+                ] as const
+              ).map((ch) => (
+                <button
+                  key={ch.id}
+                  type="button"
+                  onClick={() => updateParams({ chip: ch.id })}
+                  className={cn(
+                    "h-7 rounded-md border px-2.5 text-[12px] transition-colors cursor-pointer",
+                    chip === ch.id
+                      ? "border-positive/40 bg-positive/12 font-medium text-positive"
+                      : "border-border-default bg-canvas text-text-secondary hover:text-text-primary",
+                  )}
+                >
+                  {ch.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Busca + Modalidade + Query MS */}
+            <div className="flex flex-wrap items-center gap-2">
+              {modalidades.length > 0 ? (
+                <select
+                  aria-label="Filtrar modalidade"
+                  value={modalidade}
+                  onChange={(e) => updateParams({ mod: e.target.value })}
+                  className="h-8 rounded-md border border-border-default bg-canvas px-2.5 text-[12px] text-text-primary focus:border-action focus:outline-none"
+                >
+                  <option value="">Todas modalidades</option>
+                  {modalidades.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+
+              <div className="relative w-64">
+                <Search
+                  size={14}
+                  strokeWidth={1.5}
+                  className="pointer-events-none absolute left-2.5 top-2 text-text-muted"
+                />
+                <Input
+                  ref={searchInputRef}
+                  value={searchDraft}
+                  onChange={(e) => setSearchDraft(e.target.value)}
+                  placeholder="Buscar objeto ou órgão... (/)"
+                  className="pl-8"
+                />
+              </div>
+
+              {tendersQuery.data ? (
+                <Badge variant="neutral">
+                  {filteredTenders.length} ex. · {tendersQuery.data.query_ms.toFixed(1)}ms
+                </Badge>
+              ) : null}
+            </div>
+          </CardHeader>
+
+          {/* Estados: Loading / Error / Empty / Data */}
+          {tendersQuery.isLoading ? (
+            <CardContent className="flex flex-col gap-2.5 pt-4">
+              {Array.from({ length: 8 }).map((_, i) => (
+                <Skeleton key={i} className="h-9 w-full" />
+              ))}
+            </CardContent>
+          ) : tendersQuery.isError ? (
+            <CardContent className="flex flex-col items-start gap-3 py-8">
+              <div className="flex items-center gap-2 text-[13px] text-critical">
+                <AlertTriangle size={15} strokeWidth={1.5} />
+                <span>
+                  Falha ao consultar GET /api/v1/region/tenders:{" "}
+                  {tendersQuery.error instanceof Error
+                    ? tendersQuery.error.message
+                    : "erro desconhecido"}
+                </span>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void tendersQuery.refetch()}
+              >
+                <RefreshCw size={13} strokeWidth={1.5} />
+                Tentar novamente
+              </Button>
+            </CardContent>
+          ) : filteredTenders.length === 0 ? (
+            <CardContent className="flex flex-col items-start gap-3 py-8">
+              <p className="text-[13px] text-text-secondary">
+                Nenhum edital encontrado para os filtros aplicados em {uf}.
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => updateParams({ ibge: "", mod: "", q: "", chip: "all" })}
+              >
+                Limpar filtros
+              </Button>
+            </CardContent>
+          ) : (
+            <Table>
+              <TableHeader>
+                {table.getHeaderGroups().map((hg) => (
+                  <TableRow key={hg.id} className="hover:bg-transparent">
+                    {hg.headers.map((header) => {
+                      const isNumeric = Boolean(
+                        (header.column.columnDef.meta as { numeric?: boolean } | undefined)
+                          ?.numeric,
+                      );
+                      return (
+                        <TableHead
+                          key={header.id}
+                          align={isNumeric ? "right" : "left"}
+                          onClick={header.column.getToggleSortingHandler()}
+                          className={
+                            header.column.getCanSort()
+                              ? "cursor-pointer select-none hover:text-text-primary"
+                              : undefined
+                          }
+                        >
+                          {flexRender(header.column.columnDef.header, header.getContext())}
+                        </TableHead>
+                      );
+                    })}
+                  </TableRow>
+                ))}
+              </TableHeader>
+              <TableBody>
+                {table.getRowModel().rows.map((row, idx) => (
+                  <TableRow
+                    key={row.id}
+                    selected={idx === selectedIndex}
+                    onClick={() => setSelectedIndex(idx)}
+                    className="cursor-pointer"
+                  >
+                    {row.getVisibleCells().map((cell) => {
+                      const isNumeric = Boolean(
+                        (cell.column.columnDef.meta as { numeric?: boolean } | undefined)
+                          ?.numeric,
+                      );
+                      return (
+                        <TableCell key={cell.id} numeric={isNumeric}>
+                          {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                        </TableCell>
+                      );
+                    })}
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </Card>
+      ) : (
+        <Card>
+          <CardHeader className="border-b border-border-default pb-3">
+            <div className="flex items-center gap-2">
+              <CalendarClock size={15} strokeWidth={1.5} className="text-warning" />
+              <span className="text-sm font-semibold text-text-primary">
+                Contratos Vencendo (120d) & Órfãos CEIS · {uf}
+              </span>
+            </div>
+            <Badge variant="neutral">{expiringList.length} contratos</Badge>
+          </CardHeader>
+          {preEditalQuery.isLoading ? (
+            <CardContent className="flex flex-col gap-2.5 pt-4">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <Skeleton key={i} className="h-9 w-full" />
+              ))}
+            </CardContent>
+          ) : expiringList.length === 0 ? (
+            <CardContent className="py-8 text-[13px] text-text-secondary">
+              Nenhum contrato vencendo nos próximos 120 dias cadastrado para {uf}.
+            </CardContent>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead>Órgão</TableHead>
+                  <TableHead>Objeto / Fornecedor Atual</TableHead>
+                  <TableHead align="right">Valor Global</TableHead>
+                  <TableHead align="right">Vencimento</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {expiringList.map((c) => (
+                  <TableRow key={c.numero_controle_contrato}>
+                    <TableCell>
+                      <div className="font-medium text-text-primary">
+                        {c.orgao_razao_social}
+                      </div>
+                      <div className="font-mono-num text-[11px] text-text-muted">
+                        IBGE {c.codigo_ibge} · {c.uf}
+                      </div>
+                    </TableCell>
+                    <TableCell className="max-w-[400px]">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate text-text-primary">{c.objeto}</span>
+                        {c.contrato_orfao_ceis ? (
+                          <Badge variant="critical">
+                            <ShieldAlert size={11} strokeWidth={1.75} />
+                            ÓRFÃO CEIS
+                          </Badge>
+                        ) : null}
+                      </div>
+                      <div className="font-mono-num text-[11px] text-text-muted">
+                        Incumbente: {c.razao_social_fornecedor}
+                      </div>
+                    </TableCell>
+                    <TableCell numeric>{formatBRL(c.valor_global)}</TableCell>
+                    <TableCell numeric>
+                      <Badge variant={c.dias_para_vencer <= 60 ? "critical" : "warning"}>
+                        {c.dias_para_vencer}d · {formatDateBR(c.data_vigencia_fim)}
+                      </Badge>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </Card>
+      )}
+    </div>
+  );
+}
