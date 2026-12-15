@@ -296,49 +296,51 @@
       "gridPos": { "x": 6, "y": 25, "w": 6, "h": 4 },
       "fieldConfig": { "defaults": { "unit": "short" } },
       "targets": [
-        { "expr": "go_goroutines{job=\"temporal\"}", "legendFormat": "Goroutines", "refId": "A" }
+        { "expr": "max(num_goroutines{job=\"temporal\"})", "legendFormat": "Goroutines", "refId": "A" }
       ]
     },
     {
       "id": 303,
       "type": "stat",
-      "title": "Temporal — Memória RSS",
+      "title": "Temporal — Memória Heap In-Use",
       "gridPos": { "x": 12, "y": 25, "w": 6, "h": 4 },
       "fieldConfig": { "defaults": { "unit": "bytes" } },
       "targets": [
-        { "expr": "process_resident_memory_bytes{job=\"temporal\"}", "legendFormat": "RSS", "refId": "A" }
+        { "expr": "max(memory_heapinuse{job=\"temporal\"})", "legendFormat": "Heap In-Use", "refId": "A" }
       ]
     },
     {
       "id": 304,
       "type": "stat",
-      "title": "Temporal — Requests /s",
+      "title": "Temporal — Service Requests /s",
       "gridPos": { "x": 18, "y": 25, "w": 6, "h": 4 },
       "fieldConfig": { "defaults": { "unit": "reqps" } },
       "targets": [
-        { "expr": "sum(rate(service_requests_total{job=\"temporal\"}[1m])) or vector(0)", "legendFormat": "Req/s", "refId": "A" }
+        { "expr": "sum(rate(service_requests{job=\"temporal\"}[1m])) or vector(0)", "legendFormat": "Req/s", "refId": "A" }
       ]
     },
     {
       "id": 305,
       "type": "timeseries",
-      "title": "Temporal — Service Requests & Errors (/s)",
+      "title": "Temporal — Service & Persistence Requests (/s)",
       "gridPos": { "x": 0, "y": 29, "w": 12, "h": 7 },
       "fieldConfig": { "defaults": { "unit": "reqps" } },
       "targets": [
-        { "expr": "sum by (operation) (rate(service_requests_total{job=\"temporal\"}[1m]))", "legendFormat": "{{operation}}", "refId": "A" },
-        { "expr": "sum(rate(service_errors_total{job=\"temporal\"}[1m]))", "legendFormat": "Errors/s", "refId": "B" }
+        { "expr": "sum by (operation) (rate(service_requests{job=\"temporal\"}[1m]))", "legendFormat": "svc: {{operation}}", "refId": "A" },
+        { "expr": "sum(rate(persistence_requests{job=\"temporal\"}[1m]))", "legendFormat": "persistence/s", "refId": "B" },
+        { "expr": "sum(rate(service_errors{job=\"temporal\"}[1m]))", "legendFormat": "errors/s", "refId": "C" }
       ]
     },
     {
       "id": 306,
       "type": "timeseries",
-      "title": "Temporal — Memória RSS vs Go Heap",
+      "title": "Temporal — Memória (Allocated vs Heap In-Use)",
       "gridPos": { "x": 12, "y": 29, "w": 12, "h": 7 },
       "fieldConfig": { "defaults": { "unit": "bytes" } },
       "targets": [
-        { "expr": "process_resident_memory_bytes{job=\"temporal\"}", "legendFormat": "RSS", "refId": "A" },
-        { "expr": "go_memstats_alloc_bytes{job=\"temporal\"}", "legendFormat": "Go Alloc", "refId": "B" }
+        { "expr": "max(memory_allocated{job=\"temporal\"})", "legendFormat": "Allocated", "refId": "A" },
+        { "expr": "max(memory_heapinuse{job=\"temporal\"})", "legendFormat": "Heap In-Use", "refId": "B" },
+        { "expr": "max(memory_heap{job=\"temporal\"})", "legendFormat": "Heap Sys", "refId": "C" }
       ]
     },
     {
