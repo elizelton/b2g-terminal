@@ -98,11 +98,44 @@ export interface ExpiringContractsResponse {
 
 export interface CompetitorSummary {
   cnpj_vencedor: string;
-  razao_social_vencedor: string;
-  porte_vencedor: string;
-  itens_ganhos: number;
-  valor_total_ganho: number;
-  desconto_medio_pct: number;
+  razao_social: string;
+  is_me_epp: number;
+  itens_ganhos: number | string;
+  valor_total: number;
+  ufs_atuacao: number | string;
+}
+
+export interface FornecedorRecord {
+  cnpj: string;
+  razao_social: string;
+  porte: string;
+  cnae_principal: string;
+  uf: string;
+  codigo_ibge: string;
+  capital_social: number;
+  situacao_cadastral: string;
+}
+
+export interface SancaoCEISRecord {
+  cnpj: string;
+  tipo_sancao: string;
+  orgao_sancionador: string;
+  data_inicio: string;
+  data_fim?: string | null;
+}
+
+export interface FornecedorProfile {
+  found: boolean;
+  cadastro?: FornecedorRecord;
+  sancoes_ceis: SancaoCEISRecord[];
+  tem_sancao: boolean;
+}
+
+export interface CompetitorResponse {
+  cnpj: string;
+  historico_pncp: CompetitorSummary;
+  perfil_receita_ceis: FornecedorProfile;
+  query_ms: number;
 }
 
 export interface RegionalTendersResponse {
@@ -217,6 +250,9 @@ export const b2gApi = {
     if (uf) qs.set("uf", uf);
     return request<PriceCurveResponse>(`/api/v1/prices/curve?${qs.toString()}`);
   },
+
+  competitor: (cnpj: string) =>
+    request<CompetitorResponse>(`/api/v1/competitors/${encodeURIComponent(cnpj)}`),
 
   organFiscal: (codigoIBGE: string) =>
     request<OrganFiscalResponse>(`/api/v1/organs/${encodeURIComponent(codigoIBGE)}/fiscal`),
