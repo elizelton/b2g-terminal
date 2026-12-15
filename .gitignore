@@ -1,0 +1,22 @@
+# Binários e builds
+bin/
+dist/
+*.exe
+*.out
+*.test
+
+# Dados locais e dumps pesados
+data/
+*.parquet
+*.duckdb
+*.zip
+
+# Ambiente e segredos
+.env
+.env.*
+!.env.example
+
+# IDEs / OS
+.vscode/
+.idea/
+.DS_Store
