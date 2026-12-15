@@ -3,15 +3,19 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/elizelton/b2g-terminal/internal/api"
+	"github.com/elizelton/b2g-terminal/internal/auth"
 	"github.com/elizelton/b2g-terminal/internal/etl"
 	"github.com/elizelton/b2g-terminal/internal/storage"
 )
@@ -153,4 +157,179 @@ func TestB2GAPIE2E_HybridClickHouseAndPostgresWithCEIS(t *testing.T) {
 
 	t.Logf("[OK] API Hibrida E2E validada: curve=%.2fms (p25=%.2f/p50=%.2f), competitor=%.2fms (porte=%s, ceis=%v)",
 		curveResp.QueryMS, curveResp.Curve.P25, curveResp.Curve.Median, compResp.QueryMS, compResp.Perfil.Cadastro.Porte, compResp.Perfil.TemSancao)
+}
+
+func TestB2GAPI_AuthRBACAndTenantIsolation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+
+	pg, err := storage.NewPostgresStore(ctx, "postgres://b2g:b2g_dev_pass@127.0.0.1:5432/b2g?sslmode=disable")
+	if err != nil {
+		t.Fatalf("conectar postgres: %v", err)
+	}
+	defer pg.Close()
+
+	for _, migPath := range []string{
+		"../../migrations/postgres/003_catalog_alerts.sql",
+		"../../migrations/postgres/004_auth_rbac.sql",
+	} {
+		sqlBytes, err := os.ReadFile(migPath)
+		if err != nil {
+			t.Fatalf("ler migration %s: %v", migPath, err)
+		}
+		if err := pg.Exec(ctx, string(sqlBytes)); err != nil {
+			t.Fatalf("aplicar migration %s: %v", migPath, err)
+		}
+	}
+	if err := pg.Exec(ctx, "TRUNCATE TABLE users, tenants CASCADE"); err != nil {
+		t.Fatalf("truncate auth tables: %v", err)
+	}
+
+	// Seed admin inicial no Postgres
+	if err := pg.EnsureTenant(ctx, "default", "Organizacao Principal"); err != nil {
+		t.Fatalf("EnsureTenant: %v", err)
+	}
+	adminHash, err := auth.HashPassword("admin-secret-123")
+	if err != nil {
+		t.Fatalf("HashPassword: %v", err)
+	}
+	if err := pg.UpsertUserByEmail(ctx, storage.UserRecord{
+		ID:           "usr-admin-1",
+		TenantID:     "default",
+		Email:        "admin@b2g.io",
+		PasswordHash: adminHash,
+		Name:         "Admin B2G",
+		Role:         string(auth.RoleAdmin),
+		Active:       true,
+	}); err != nil {
+		t.Fatalf("UpsertUserByEmail: %v", err)
+	}
+
+	authSvc, err := auth.NewService(auth.Config{
+		Secret: "integration-test-jwt-secret-32-bytes!",
+		TTL:    time.Hour,
+	})
+	if err != nil {
+		t.Fatalf("auth.NewService: %v", err)
+	}
+
+	ts := httptest.NewServer(api.NewServer(nil, pg, api.WithAuth(authSvc)))
+	defer ts.Close()
+
+	// 1. Sem cookie em rota protegida -> 401
+	unauthResp, err := http.Get(ts.URL + "/api/v1/auth/me")
+	if err != nil {
+		t.Fatalf("GET /auth/me sem cookie: %v", err)
+	}
+	unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("esperado 401 sem cookie, obtido=%d", unauthResp.StatusCode)
+	}
+
+	// Helper para client com CookieJar
+	newClient := func() *http.Client {
+		jar, _ := cookiejar.New(nil)
+		return &http.Client{Jar: jar}
+	}
+
+	// 2. Login do admin seta cookie HttpOnly e /auth/me retorna 200
+	adminClient := newClient()
+	loginResp, err := adminClient.Post(ts.URL+"/api/v1/auth/login", "application/json",
+		strings.NewReader(`{"email":"admin@b2g.io","password":"admin-secret-123"}`))
+	if err != nil {
+		t.Fatalf("login admin: %v", err)
+	}
+	defer loginResp.Body.Close()
+	if loginResp.StatusCode != http.StatusOK {
+		t.Fatalf("esperado 200 no login admin, obtido=%d", loginResp.StatusCode)
+	}
+	var gotHttpOnly bool
+	for _, c := range loginResp.Cookies() {
+		if c.Name == auth.DefaultCookieName && c.HttpOnly {
+			gotHttpOnly = true
+		}
+	}
+	if !gotHttpOnly {
+		t.Fatalf("cookie HttpOnly %s nao retornado no login", auth.DefaultCookieName)
+	}
+
+	meResp, err := adminClient.Get(ts.URL + "/api/v1/auth/me")
+	if err != nil {
+		t.Fatalf("GET /auth/me admin: %v", err)
+	}
+	defer meResp.Body.Close()
+	if meResp.StatusCode != http.StatusOK {
+		t.Fatalf("esperado 200 em /auth/me, obtido=%d", meResp.StatusCode)
+	}
+
+	// 3. Admin cria viewer (tenant-a) e analyst (tenant-a) via POST /api/v1/admin/users
+	createUser := func(payload string) string {
+		r, err := adminClient.Post(ts.URL+"/api/v1/admin/users", "application/json", strings.NewReader(payload))
+		if err != nil {
+			t.Fatalf("POST /admin/users: %v", err)
+		}
+		defer r.Body.Close()
+		if r.StatusCode != http.StatusCreated {
+			t.Fatalf("esperado 201 em /admin/users, obtido=%d", r.StatusCode)
+		}
+		var out struct {
+			User struct {
+				ID string `json:"id"`
+			} `json:"user"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&out)
+		return out.User.ID
+	}
+
+	viewerID := createUser(`{"tenant_id":"tenant-a","tenant_name":"Empresa A","email":"viewer@a.io","password":"viewer-pass-1","name":"Viewer A","role":"viewer"}`)
+	_ = createUser(`{"tenant_id":"tenant-a","tenant_name":"Empresa A","email":"analyst@a.io","password":"analyst-pass-1","name":"Analyst A","role":"analyst"}`)
+	if viewerID == "" {
+		t.Fatalf("id do viewer nao retornado")
+	}
+
+	// 4. Viewer tentando POST /api/v1/tenants/tenant-a/catalog -> 403
+	viewerClient := newClient()
+	vLogin, _ := viewerClient.Post(ts.URL+"/api/v1/auth/login", "application/json",
+		strings.NewReader(`{"email":"viewer@a.io","password":"viewer-pass-1"}`))
+	vLogin.Body.Close()
+	if vLogin.StatusCode != http.StatusOK {
+		t.Fatalf("login viewer falhou: %d", vLogin.StatusCode)
+	}
+	vCatResp, err := viewerClient.Post(ts.URL+"/api/v1/tenants/tenant-a/catalog", "application/json",
+		bytes.NewBufferString(`[{"sku_code":"SKU-1","descricao":"Dipirona","custo_unitario":1.5}]`))
+	if err != nil {
+		t.Fatalf("viewer POST catalog: %v", err)
+	}
+	vCatResp.Body.Close()
+	if vCatResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("esperado 403 para viewer em POST catalog, obtido=%d", vCatResp.StatusCode)
+	}
+
+	// 5. Analyst do tenant-a: consegue POST no tenant-a (200), mas recebe 403 no tenant-b (anti-IDOR)
+	analystClient := newClient()
+	aLogin, _ := analystClient.Post(ts.URL+"/api/v1/auth/login", "application/json",
+		strings.NewReader(`{"email":"analyst@a.io","password":"analyst-pass-1"}`))
+	aLogin.Body.Close()
+	if aLogin.StatusCode != http.StatusOK {
+		t.Fatalf("login analyst falhou: %d", aLogin.StatusCode)
+	}
+	aOwnResp, err := analystClient.Post(ts.URL+"/api/v1/tenants/tenant-a/catalog", "application/json",
+		bytes.NewBufferString(`[{"sku_code":"SKU-1","descricao":"Dipirona","custo_unitario":1.5}]`))
+	if err != nil {
+		t.Fatalf("analyst POST own catalog: %v", err)
+	}
+	aOwnResp.Body.Close()
+	if aOwnResp.StatusCode != http.StatusOK {
+		t.Fatalf("esperado 200 para analyst no proprio tenant, obtido=%d", aOwnResp.StatusCode)
+	}
+	aOtherResp, err := analystClient.Get(ts.URL + "/api/v1/tenants/tenant-b/alerts")
+	if err != nil {
+		t.Fatalf("analyst GET other tenant alerts: %v", err)
+	}
+	aOtherResp.Body.Close()
+	if aOtherResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("esperado 403 anti-IDOR para analyst acessando tenant-b, obtido=%d", aOtherResp.StatusCode)
+	}
+
+	t.Logf("[OK] Auth Cookie HttpOnly + RBAC + Anti-IDOR validados E2E contra Postgres")
 }

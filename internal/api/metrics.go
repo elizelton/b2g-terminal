@@ -60,6 +60,10 @@ func normalizeRoute(path string) string {
 		return "/api/v1/pre-edital/expiring"
 	case strings.HasPrefix(path, "/api/v1/saude/"):
 		return "/api/v1/saude/intelligence"
+	case path == "/api/v1/auth/login", path == "/api/v1/auth/logout", path == "/api/v1/auth/me":
+		return path
+	case strings.HasPrefix(path, "/api/v1/admin/users"):
+		return "/api/v1/admin/users"
 	default:
 		return "other"
 	}
