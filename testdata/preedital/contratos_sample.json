@@ -1,0 +1,28 @@
+[
+  {
+    "numero_controle_contrato": "46395000000139-2-000881/2026",
+    "orgao_cnpj": "46395000000139",
+    "orgao_razao_social": "MUNICIPIO DE SAO PAULO",
+    "uf": "SP",
+    "codigo_ibge": "3550308",
+    "cnpj_fornecedor": "33.444.555/0001-03",
+    "razao_social_fornecedor": "SAUDE SUL MEDICAMENTOS EPP",
+    "objeto": "Fornecimento continuo de dipirona sodica 500mg e analgesicos hospitalares",
+    "valor_global": 1280000.00,
+    "data_vigencia_inicio": "2026-03-10",
+    "data_vigencia_fim": "2027-03-10"
+  },
+  {
+    "numero_controle_contrato": "18715383000140-2-000512/2026",
+    "orgao_cnpj": "18715383000140",
+    "orgao_razao_social": "MUNICIPIO DE BELO HORIZONTE",
+    "uf": "MG",
+    "codigo_ibge": "3106200",
+    "cnpj_fornecedor": "11.222.333/0001-81",
+    "razao_social_fornecedor": "DISTRIBUIDORA FARMA PAULISTA LTDA",
+    "objeto": "Aquisicao programada de soro fisiologico 0,9% para rede municipal de UPA",
+    "valor_global": 640000.00,
+    "data_vigencia_inicio": "2026-03-25",
+    "data_vigencia_fim": "2027-03-25"
+  }
+]
