@@ -1,0 +1,71 @@
+{
+  "data": [
+    {
+      "numeroControlePNCP": "46395000000139-1-000123/2026",
+      "anoCompra": 2026,
+      "sequencialCompra": 123,
+      "numeroCompra": "PE-0123/2026",
+      "processo": "SEI-2026/00123",
+      "objetoCompra": "Aquisicao de medicamentos hospitalares (dipirona 500mg e soro fisiologico 0,9%)",
+      "modalidadeId": 6,
+      "modalidadeNome": "Pregao - Eletronico",
+      "situacaoCompraId": 1,
+      "situacaoCompraNome": "Divulgada no PNCP",
+      "valorTotalEstimado": 485200.50,
+      "valorTotalHomologado": 442100.00,
+      "dataPublicacaoPncp": "2026-12-10T10:30:00",
+      "dataAberturaProposta": "2026-12-11T09:00:00",
+      "dataEncerramentoProposta": "2026-12-20T09:00:00",
+      "orgaoEntidade": {
+        "cnpj": "46395000000139",
+        "razaoSocial": "MUNICIPIO DE SAO PAULO",
+        "poderId": "N",
+        "esferaId": "M"
+      },
+      "unidadeOrgao": {
+        "ufSigla": "SP",
+        "ufNome": "Sao Paulo",
+        "codigoIbge": "3550308",
+        "municipioNome": "Sao Paulo",
+        "codigoUnidade": "925003",
+        "nomeUnidade": "SECRETARIA MUNICIPAL DA SAUDE"
+      }
+    },
+    {
+      "numeroControlePNCP": "18715383000140-1-000456/2026",
+      "anoCompra": 2026,
+      "sequencialCompra": 456,
+      "numeroCompra": "PE-0456/2026",
+      "processo": "PROC-2026/456",
+      "objetoCompra": "Registro de precos para insumos laboratoriais e reagentes clinicos",
+      "modalidadeId": 6,
+      "modalidadeNome": "Pregao - Eletronico",
+      "situacaoCompraId": 1,
+      "situacaoCompraNome": "Divulgada no PNCP",
+      "valorTotalEstimado": 215000.00,
+      "valorTotalHomologado": null,
+      "dataPublicacaoPncp": "2026-12-10T14:15:00",
+      "dataAberturaProposta": "2026-12-12T08:00:00",
+      "dataEncerramentoProposta": "2026-12-22T08:00:00",
+      "orgaoEntidade": {
+        "cnpj": "18715383000140",
+        "razaoSocial": "MUNICIPIO DE BELO HORIZONTE",
+        "poderId": "N",
+        "esferaId": "M"
+      },
+      "unidadeOrgao": {
+        "ufSigla": "MG",
+        "ufNome": "Minas Gerais",
+        "codigoIbge": "3106200",
+        "municipioNome": "Belo Horizonte",
+        "codigoUnidade": "926658",
+        "nomeUnidade": "FUNDO MUNICIPAL DE SAUDE"
+      }
+    }
+  ],
+  "totalRegistros": 2,
+  "totalPaginas": 1,
+  "numeroPagina": 1,
+  "paginasRestantes": 0,
+  "empty": false
+}
