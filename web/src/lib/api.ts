@@ -81,8 +81,9 @@ export interface ExpiringContractRow {
   razao_social_fornecedor: string;
   objeto: string;
   valor_global: number;
+  data_vigencia_inicio?: string;
   data_vigencia_fim: string;
-  dias_para_vencer: number;
+  dias_para_vencer?: number;
   contrato_orfao_ceis: boolean;
   score_fiscal: number;
   faixa_risco: string;
@@ -93,6 +94,37 @@ export interface ExpiringContractsResponse {
   days: number;
   count: number;
   contracts: ExpiringContractRow[];
+  query_ms: number;
+}
+
+export interface CMEDRow {
+  codigo_catmat: string;
+  principio_ativo: string;
+  apresentacao: string;
+  pmvg_teto: number;
+  icms_aliquota: number;
+  vigencia_mes: string;
+}
+
+export interface CNESRow {
+  codigo_ibge: string;
+  uf: string;
+  municipio_nome: string;
+  total_estabelecimentos: number;
+  total_leitos_sus: number;
+  total_ubs: number;
+  equipamentos_diagnostico: number;
+  competencia: string;
+}
+
+export interface SaudeIntelligenceResponse {
+  codigo_catmat: string;
+  codigo_ibge: string;
+  price_curve?: PriceCurveStats;
+  cmed_teto_anvisa?: CMEDRow;
+  folga_pmvg_pct?: number;
+  dentro_do_teto?: boolean;
+  cnes_infraestrutura?: CNESRow;
   query_ms: number;
 }
 
@@ -263,6 +295,11 @@ export const b2gApi = {
     if (params?.days) qs.set("days", String(params.days));
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return request<ExpiringContractsResponse>(`/api/v1/pre-edital/expiring${suffix}`);
+  },
+
+  saudeIntelligence: (catmat: string, codigoIBGE: string) => {
+    const qs = new URLSearchParams({ catmat, codigo_ibge: codigoIBGE });
+    return request<SaudeIntelligenceResponse>(`/api/v1/saude/intelligence?${qs.toString()}`);
   },
 
   upsertCatalog: (tenantId: string, skus: CatalogSKUInput[]) =>

@@ -659,8 +659,9 @@ export function RegionalRadar() {
                     </TableCell>
                     <TableCell numeric>{formatBRL(c.valor_global)}</TableCell>
                     <TableCell numeric>
-                      <Badge variant={c.dias_para_vencer <= 60 ? "critical" : "warning"}>
-                        {c.dias_para_vencer}d · {formatDateBR(c.data_vigencia_fim)}
+                      <Badge variant={(c.dias_para_vencer ?? 90) <= 60 ? "critical" : "warning"}>
+                        {c.dias_para_vencer !== undefined ? `${c.dias_para_vencer}d · ` : ""}
+                        {formatDateBR(c.data_vigencia_fim)}
                       </Badge>
                     </TableCell>
                   </TableRow>
