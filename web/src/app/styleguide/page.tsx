@@ -3,13 +3,26 @@
 import { useState } from "react";
 import Link from "next/link";
 import {
+  Activity,
   AlertTriangle,
   ArrowUpRight,
+  Building2,
+  CheckCircle2,
+  Clock,
+  Command as CommandIcon,
   Copy,
+  FileText,
+  Gauge,
   Info,
+  Landmark,
+  MapPin,
+  Radar,
   RefreshCw,
+  Scale,
   Search,
+  ShieldAlert,
   SlidersHorizontal,
+  TrendingDown,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -60,11 +73,11 @@ interface SampleTender {
 const SAMPLE_ROWS: SampleTender[] = [
   {
     id: "76175884000187-1-000142/2026",
-    orgao: "Prefeitura Municipal de Ponta Grossa",
+    orgao: "Prefeitura de Ponta Grossa",
     municipio: "Ponta Grossa · PR",
     ibge: "4119905",
     cnpj: "76175884000187",
-    objeto: "Aquisição parcelada de medicamentos da farmácia básica (CATMAT 267203) para UPA Santa Paula",
+    objeto: "Medicamentos farmácia básica (CATMAT 267203) · UPA Santa Paula",
     modalidade: "Pregão Eletrônico",
     valor: 2480500.0,
     score: 86.4,
@@ -73,11 +86,11 @@ const SAMPLE_ROWS: SampleTender[] = [
   },
   {
     id: "77001311000108-1-000089/2026",
-    orgao: "Prefeitura Municipal de Castro",
+    orgao: "Prefeitura de Castro",
     municipio: "Castro · PR",
     ibge: "4104907",
     cnpj: "77001311000108",
-    objeto: "Registro de preços para insumos hospitalares estéreis e materiais de curativo",
+    objeto: "Insumos hospitalares estéreis e materiais de curativo",
     modalidade: "Pregão Eletrônico",
     valor: 894200.5,
     score: 74.1,
@@ -90,7 +103,7 @@ const SAMPLE_ROWS: SampleTender[] = [
     municipio: "Carambeí · PR",
     ibge: "4104659",
     cnpj: "01613765000160",
-    objeto: "Contratação de equipamentos de diagnóstico laboratorial com manutenção preventiva",
+    objeto: "Equipamentos de diagnóstico laboratorial com manutenção",
     modalidade: "Concorrência",
     valor: 1340000.0,
     score: 58.0,
@@ -100,17 +113,30 @@ const SAMPLE_ROWS: SampleTender[] = [
   },
   {
     id: "76970383000192-1-000018/2026",
-    orgao: "Consórcio Intermunicipal de Saúde",
+    orgao: "Consórcio Intermunicipal Saúde",
     municipio: "Telêmaco Borba · PR",
     ibge: "4127106",
     cnpj: "76970383000192",
-    objeto: "Fornecimento contínuo de dietas enterais e suplementos nutricionais",
+    objeto: "Dietas enterais e suplementos nutricionais contínuos",
     modalidade: "Dispensa",
     valor: 312900.0,
     score: 39.2,
     faixa: "D",
     data: "2026-12-09",
   },
+];
+
+const REGIONAL_BARS = [
+  { city: "Ponta Grossa", tenders: 131, volume: 148_200_000, pct: 77, score: "A" as const },
+  { city: "Castro", tenders: 42, volume: 36_100_000, pct: 19, score: "B" as const },
+  { city: "Carambeí", tenders: 5, volume: 8_340_000, pct: 4, score: "C" as const },
+];
+
+const FISCAL_DIST = [
+  { grade: "A", label: "Alta Liquidez", pct: 46, color: "bg-positive" },
+  { grade: "B", label: "Saudável", pct: 31, color: "bg-action" },
+  { grade: "C", label: "Atenção", pct: 16, color: "bg-warning" },
+  { grade: "D", label: "Risco Atraso", pct: 7, color: "bg-critical" },
 ];
 
 function scoreVariant(faixa: SampleTender["faixa"]) {
@@ -136,31 +162,42 @@ export default function StyleguidePage() {
       {/* Topbar */}
       <header className="sticky top-0 z-20 flex h-12 items-center justify-between border-b border-border-default bg-surface px-5">
         <div className="flex items-center gap-2 text-[13px]">
+          <Radar size={15} strokeWidth={1.5} className="text-action" />
           <Link href="/" className="font-semibold tracking-[-0.01em] text-text-primary">
             B2G Terminal
           </Link>
           <span className="text-text-muted">/</span>
-          <span className="text-text-secondary">Precision Terminal · Styleguide</span>
+          <span className="text-text-secondary">Styleguide · Bento Precision</span>
         </div>
-        <div className="flex items-center gap-3">
-          <span className="font-mono-num text-[11px] text-text-muted">
-            Inter + JetBrains Mono · Lucide 1.5px
-          </span>
-          <Badge variant="positive">DESIGN.md v1</Badge>
+        <div className="flex items-center gap-2.5">
+          <div className="hidden sm:flex items-center gap-1.5 rounded-md border border-border-default bg-canvas px-2 py-1 font-mono-num text-[11px] text-text-muted">
+            <CommandIcon size={12} strokeWidth={1.5} />
+            <span>K</span>
+          </div>
+          <Badge variant="positive">
+            <Activity size={11} strokeWidth={1.75} />
+            API 4.2ms
+          </Badge>
         </div>
       </header>
 
-      <main className="mx-auto flex max-w-[1440px] flex-col gap-6 p-5">
-        {/* Heading */}
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-semibold tracking-[-0.02em] text-text-primary">
-              Calibração Visual · Precision Terminal
-            </h1>
-            <p className="mt-1 text-[13px] text-text-secondary">
-              Validação de contraste, densidade de tabela, números tabulares e semântica de risco antes de escalar para M6–M8.
-            </p>
+      <main className="mx-auto flex max-w-[1440px] flex-col gap-4 p-5">
+        {/* Header enxuto */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border-default bg-surface">
+              <MapPin size={16} strokeWidth={1.5} className="text-action" />
+            </span>
+            <div>
+              <h1 className="text-lg font-semibold leading-tight tracking-[-0.02em] text-text-primary">
+                Campos Gerais · PR
+              </h1>
+              <span className="font-mono-num text-[11px] text-text-muted">
+                JANELA 30D · PNCP + SICONFI + CEIS
+              </span>
+            </div>
           </div>
+
           <div className="flex items-center gap-2">
             <Button variant="ghost" size="sm">
               <SlidersHorizontal size={14} strokeWidth={1.5} />
@@ -168,122 +205,167 @@ export default function StyleguidePage() {
             </Button>
             <Button variant="outline" size="sm">
               <RefreshCw size={14} strokeWidth={1.5} />
-              Atualizar
+              Sincronizar
             </Button>
             <Button variant="primary" size="sm">
-              Ação Primária Única
+              <Scale size={14} strokeWidth={1.5} />
+              Simular Lance
             </Button>
           </div>
         </div>
 
-        {/* 1. KPI Strip (Anti-Slop #2: sem icones em bolinhas) */}
-        <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <KPICard
-            label="Volume Estimado (30d)"
-            value={formatCompactBRL(192_640_000)}
-            title={formatBRL(192_640_000)}
-            meta="Campos Gerais · 3 municípios"
-          />
-          <KPICard
-            label="Editais Mapeados"
-            value="178"
-            meta="131 Ponta Grossa · 42 Castro · 5 Carambeí"
-          />
-          <KPICard
-            label="Desconto Médio Homologado"
-            value={formatPercent(-18.4, true)}
-            tone="positive"
-            meta="66 resultados homologados"
-          />
-          <KPICard
-            label="Contratos Órfãos CEIS"
-            value="3"
-            tone="critical"
-            meta="Incumbente sancionado · alta oportunidade"
-          />
+        {/* BENTO GRID PRINCIPAL (12 colunas assimétricas) */}
+        <section className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+          {/* Coluna Esquerda (7 cols): 4 KPIs em 2x2 com ícones + sparklines */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:col-span-7">
+            <KPICard
+              label="Volume Estimado"
+              value={formatCompactBRL(192_640_000)}
+              title={formatBRL(192_640_000)}
+              meta="+14,2% vs mês ant."
+              icon={Landmark}
+              tone="action"
+              sparkline={[110, 128, 122, 145, 160, 174, 192]}
+            />
+            <KPICard
+              label="Editais Ativos"
+              value="178"
+              meta="3 municípios · 12 órgãos"
+              icon={FileText}
+              tone="neutral"
+              sparkline={[18, 24, 31, 22, 29, 34, 20]}
+            />
+            <KPICard
+              label="Desconto Homologado"
+              value={formatPercent(-18.4, true)}
+              meta="Mediana p50 · 66 lotes"
+              icon={TrendingDown}
+              tone="positive"
+              sparkline={[12, 14, 15, 16, 17.5, 18.1, 18.4]}
+            />
+            <KPICard
+              label="Órfãos CEIS"
+              value="3"
+              meta="Incumbente impedido"
+              icon={ShieldAlert}
+              tone="critical"
+              sparkline={[1, 1, 2, 2, 2, 3, 3]}
+            />
+          </div>
+
+          {/* Coluna Direita (5 cols): 2 Bento Widgets Visuais empilhados */}
+          <div className="flex flex-col gap-3 lg:col-span-5">
+            {/* Bento Widget 1: Volume por Município (Barras visuais) */}
+            <Card className="flex-1">
+              <CardHeader className="pb-2">
+                <div className="flex items-center gap-2">
+                  <Building2 size={14} strokeWidth={1.5} className="text-text-secondary" />
+                  <CardTitle>Concentração Regional</CardTitle>
+                </div>
+                <span className="font-mono-num text-[11px] text-text-muted">TOP 3 IBGE</span>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-2.5">
+                {REGIONAL_BARS.map((b) => (
+                  <div key={b.city} className="flex flex-col gap-1">
+                    <div className="flex items-center justify-between text-[12px]">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-medium text-text-primary">{b.city}</span>
+                        <Badge variant={scoreVariant(b.score)}>{b.score}</Badge>
+                      </div>
+                      <div className="flex items-center gap-2 font-mono-num">
+                        <span className="text-text-muted">{b.tenders} ed.</span>
+                        <span className="text-text-primary">{formatCompactBRL(b.volume)}</span>
+                      </div>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-subtle">
+                      <div
+                        className="h-full rounded-full bg-action"
+                        style={{ width: `${b.pct}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+
+            {/* Bento Widget 2: Distribuição de Liquidez Fiscal (Stacked Bar) */}
+            <Card>
+              <CardHeader className="pb-2">
+                <div className="flex items-center gap-2">
+                  <Gauge size={14} strokeWidth={1.5} className="text-positive" />
+                  <CardTitle>Liquidez Fiscal dos Órgãos</CardTitle>
+                </div>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1 text-[11px] text-text-muted hover:text-text-primary cursor-pointer"
+                    >
+                      <Info size={13} strokeWidth={1.5} />
+                      <span>CAPAG</span>
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    Score 0–100 (SICONFI/CAPAG): mede a saúde de caixa e risco de atraso do município pagador.
+                  </TooltipContent>
+                </Tooltip>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-2.5">
+                <div className="flex h-2 w-full overflow-hidden rounded-full bg-subtle">
+                  {FISCAL_DIST.map((d) => (
+                    <div
+                      key={d.grade}
+                      className={d.color}
+                      style={{ width: `${d.pct}%` }}
+                      title={`${d.grade} (${d.label}): ${d.pct}%`}
+                    />
+                  ))}
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {FISCAL_DIST.map((d) => (
+                    <div key={d.grade} className="flex items-center gap-1.5 font-mono-num text-[11px]">
+                      <span className={`h-2 w-2 rounded-sm ${d.color}`} />
+                      <span className="text-text-secondary">{d.grade}</span>
+                      <span className="text-text-primary">{d.pct}%</span>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          </div>
         </section>
 
-        {/* 2. Semantic Palette & Tokens */}
-        <section className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-          <Card>
-            <CardHeader>
-              <CardTitle>Semântica de Negócio (Uso Estrito)</CardTitle>
-              <span className="font-mono-num text-[11px] text-text-muted">4 cores + neutros</span>
-            </CardHeader>
-            <CardContent className="flex flex-wrap items-center gap-2">
-              <Badge variant="positive">SCORE A · 86,4</Badge>
-              <Badge variant="action">SCORE B · 74,1</Badge>
-              <Badge variant="warning">SCORE C · PRÉ-EDITAL 60d</Badge>
-              <Badge variant="critical">CEIS · ÓRFÃO ATIVO</Badge>
-              <Badge variant="neutral">PREGÃO ELETRÔNICO</Badge>
-              <Badge variant="neutral">query_ms: 4.2ms</Badge>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle>Superfícies & Controles</CardTitle>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    className="inline-flex items-center gap-1 text-[12px] text-text-secondary hover:text-text-primary cursor-pointer"
-                  >
-                    <Info size={14} strokeWidth={1.5} />
-                    <span>O que é Score Fiscal?</span>
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  Nota 0–100 baseada em SICONFI/CAPAG que estima o risco de atraso de pagamento do órgão público.
-                </TooltipContent>
-              </Tooltip>
-            </CardHeader>
-            <CardContent className="flex flex-wrap items-center gap-2">
-              <div className="relative flex-1 min-w-[220px]">
-                <Search
-                  size={14}
-                  strokeWidth={1.5}
-                  className="pointer-events-none absolute left-2.5 top-2 text-text-muted"
-                />
-                <Input
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Filtrar amostra por órgão, município ou objeto..."
-                  className="pl-8"
-                />
-              </div>
-              <Button variant="action" size="md">
-                Simular Lance
-              </Button>
-              <Button variant="critical" size="md">
-                Bloquear Risco
-              </Button>
-            </CardContent>
-          </Card>
-        </section>
-
-        {/* 3. High-Density Table + Master-Detail Drawer */}
+        {/* BENTO TABELA MASTER-DETAIL */}
         <Card>
-          <CardHeader className="border-b border-border-default pb-3">
+          <CardHeader className="flex-wrap border-b border-border-default pb-3">
             <div className="flex items-center gap-2">
-              <CardTitle>Tabela de Alta Densidade · Master-Detail</CardTitle>
-              <span className="font-mono-num text-[11px] text-text-muted">
-                Clique em qualquer linha para abrir o Drawer
-              </span>
+              <FileText size={15} strokeWidth={1.5} className="text-text-secondary" />
+              <CardTitle>Editais Recentes · Clique para Inspecionar</CardTitle>
+              <Badge variant="neutral">{filtered.length}</Badge>
             </div>
-            <span className="font-mono-num text-[11px] text-text-secondary">
-              {filtered.length} itens
-            </span>
+            <div className="relative w-full sm:w-72">
+              <Search
+                size={14}
+                strokeWidth={1.5}
+                className="pointer-events-none absolute left-2.5 top-2 text-text-muted"
+              />
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Filtrar órgão, cidade ou objeto..."
+                className="pl-8"
+              />
+            </div>
           </CardHeader>
           <Table>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableHead>Órgão / Município</TableHead>
-                <TableHead>Objeto da Contratação</TableHead>
+                <TableHead>Órgão / IBGE</TableHead>
+                <TableHead>Objeto</TableHead>
                 <TableHead>Modalidade</TableHead>
-                <TableHead align="right">Valor Estimado</TableHead>
+                <TableHead align="right">Estimado</TableHead>
                 <TableHead align="right">Liquidez</TableHead>
-                <TableHead align="right">Publicação</TableHead>
+                <TableHead align="right">Data</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -295,18 +377,26 @@ export default function StyleguidePage() {
                   className="cursor-pointer"
                 >
                   <TableCell>
-                    <div className="font-medium text-text-primary">{row.orgao}</div>
-                    <div className="font-mono-num text-[11px] text-text-muted">
-                      {row.municipio} · IBGE {row.ibge}
+                    <div className="flex items-center gap-2">
+                      <Landmark size={14} strokeWidth={1.5} className="shrink-0 text-text-muted" />
+                      <div>
+                        <div className="font-medium text-text-primary">{row.orgao}</div>
+                        <div className="font-mono-num text-[11px] text-text-muted">
+                          {row.municipio} · {row.ibge}
+                        </div>
+                      </div>
                     </div>
                   </TableCell>
-                  <TableCell className="max-w-[420px]">
-                    <div className="truncate text-text-primary">{row.objeto}</div>
-                    {row.ceisOrfao ? (
-                      <div className="mt-0.5">
-                        <Badge variant="critical">ÓRFÃO CEIS</Badge>
-                      </div>
-                    ) : null}
+                  <TableCell className="max-w-[380px]">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-text-primary">{row.objeto}</span>
+                      {row.ceisOrfao ? (
+                        <Badge variant="critical">
+                          <ShieldAlert size={11} strokeWidth={1.75} />
+                          CEIS
+                        </Badge>
+                      ) : null}
+                    </div>
                   </TableCell>
                   <TableCell>
                     <Badge variant="neutral">{row.modalidade}</Badge>
@@ -318,7 +408,10 @@ export default function StyleguidePage() {
                     </Badge>
                   </TableCell>
                   <TableCell numeric className="text-text-secondary">
-                    {formatDateBR(row.data)}
+                    <span className="inline-flex items-center gap-1">
+                      <Clock size={12} strokeWidth={1.5} className="text-text-muted" />
+                      {formatDateBR(row.data)}
+                    </span>
                   </TableCell>
                 </TableRow>
               ))}
@@ -326,45 +419,49 @@ export default function StyleguidePage() {
           </Table>
         </Card>
 
-        {/* 4. Mandatory States: Loading, Empty, Error */}
-        <section className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-          <Card>
+        {/* BENTO ESTADOS OBRIGATÓRIOS (compactos com ícones) */}
+        <section className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+          <Card className="lg:col-span-4">
             <CardHeader>
-              <CardTitle>Estado: Loading (Skeleton)</CardTitle>
+              <div className="flex items-center gap-1.5">
+                <Activity size={14} strokeWidth={1.5} className="text-text-muted" />
+                <CardTitle>Loading</CardTitle>
+              </div>
             </CardHeader>
             <CardContent className="flex flex-col gap-2">
-              <Skeleton className="h-4 w-2/3" />
-              <Skeleton className="h-7 w-1/2" />
-              <Skeleton className="h-3 w-full" />
+              <Skeleton className="h-3.5 w-1/2" />
+              <Skeleton className="h-6 w-2/3" />
+              <Skeleton className="h-2 w-full" />
             </CardContent>
           </Card>
 
-          <Card>
+          <Card className="lg:col-span-4">
             <CardHeader>
-              <CardTitle>Estado: Empty</CardTitle>
+              <div className="flex items-center gap-1.5">
+                <CheckCircle2 size={14} strokeWidth={1.5} className="text-text-muted" />
+                <CardTitle>Empty</CardTitle>
+              </div>
             </CardHeader>
-            <CardContent className="flex flex-col items-start gap-2.5">
-              <p className="text-[13px] text-text-secondary">
-                Nenhum edital encontrado para os filtros aplicados nos últimos 30 dias.
-              </p>
+            <CardContent className="flex items-center justify-between gap-2">
+              <span className="text-[12px] text-text-secondary">0 editais no filtro atual.</span>
               <Button variant="outline" size="sm" onClick={() => setQuery("")}>
-                Limpar filtros
+                Limpar
               </Button>
             </CardContent>
           </Card>
 
-          <Card>
+          <Card className="lg:col-span-4">
             <CardHeader>
-              <CardTitle>Estado: Error</CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-col items-start gap-2.5">
-              <div className="flex items-center gap-1.5 text-[13px] text-critical">
-                <AlertTriangle size={14} strokeWidth={1.5} />
-                <span>Falha ao consultar /api/v1/region/tenders (503)</span>
+              <div className="flex items-center gap-1.5">
+                <AlertTriangle size={14} strokeWidth={1.5} className="text-critical" />
+                <CardTitle>Error</CardTitle>
               </div>
+            </CardHeader>
+            <CardContent className="flex items-center justify-between gap-2">
+              <span className="font-mono-num text-[12px] text-critical">HTTP 503 · timeout</span>
               <Button variant="outline" size="sm">
-                <RefreshCw size={13} strokeWidth={1.5} />
-                Tentar novamente
+                <RefreshCw size={12} strokeWidth={1.5} />
+                Retry
               </Button>
             </CardContent>
           </Card>
@@ -379,7 +476,8 @@ export default function StyleguidePage() {
               <SheetHeader>
                 <div className="flex items-center gap-2">
                   <Badge variant={scoreVariant(selected.faixa)}>
-                    Liquidez {selected.faixa} · {selected.score.toFixed(1)}
+                    <Gauge size={11} strokeWidth={1.75} />
+                    Score {selected.faixa} · {selected.score.toFixed(1)}
                   </Badge>
                   <Badge variant="neutral">{selected.modalidade}</Badge>
                 </div>
@@ -390,11 +488,32 @@ export default function StyleguidePage() {
               </SheetHeader>
 
               <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-5">
+                <div className="rounded-md border border-border-default bg-surface p-3.5">
+                  <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-[0.05em] text-text-muted">
+                    <span>Medidor de Liquidez Fiscal</span>
+                    <span className="font-mono-num text-text-primary">{selected.score.toFixed(1)}/100</span>
+                  </div>
+                  <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-subtle">
+                    <div
+                      className={
+                        selected.faixa === "A"
+                          ? "h-full rounded-full bg-positive"
+                          : selected.faixa === "B"
+                            ? "h-full rounded-full bg-action"
+                            : selected.faixa === "C"
+                              ? "h-full rounded-full bg-warning"
+                              : "h-full rounded-full bg-critical"
+                      }
+                      style={{ width: `${selected.score}%` }}
+                    />
+                  </div>
+                </div>
+
                 <div>
                   <span className="text-[11px] font-medium uppercase tracking-[0.05em] text-text-muted">
-                    Objeto Completo
+                    Objeto
                   </span>
-                  <p className="mt-1.5 text-[13px] leading-relaxed text-text-primary">
+                  <p className="mt-1 text-[13px] leading-relaxed text-text-primary">
                     {selected.objeto}
                   </p>
                 </div>
@@ -402,34 +521,34 @@ export default function StyleguidePage() {
                 <Separator />
 
                 <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <span className="text-[11px] font-medium uppercase tracking-[0.05em] text-text-muted">
+                  <div className="rounded-md border border-border-default bg-surface p-3">
+                    <span className="text-[11px] uppercase tracking-[0.05em] text-text-muted">
                       Valor Estimado
                     </span>
-                    <div className="mt-1 font-mono-num text-lg font-semibold text-text-primary">
+                    <div className="mt-1 font-mono-num text-base font-semibold text-text-primary">
                       {formatBRL(selected.valor)}
                     </div>
                   </div>
-                  <div>
-                    <span className="text-[11px] font-medium uppercase tracking-[0.05em] text-text-muted">
+                  <div className="rounded-md border border-border-default bg-surface p-3">
+                    <span className="text-[11px] uppercase tracking-[0.05em] text-text-muted">
                       Controle PNCP
                     </span>
-                    <div className="mt-1 flex items-center gap-1.5 font-mono-num text-[12px] text-text-secondary">
+                    <div className="mt-1 flex items-center gap-1.5 font-mono-num text-[11px] text-text-secondary">
                       <span className="truncate">{selected.id}</span>
-                      <Copy size={13} strokeWidth={1.5} className="shrink-0 text-text-muted" />
+                      <Copy size={12} strokeWidth={1.5} className="shrink-0 text-text-muted" />
                     </div>
                   </div>
                 </div>
 
-                <Separator />
-
-                <div className="flex items-center gap-2">
+                <div className="mt-auto flex items-center gap-2 pt-2">
                   <Button variant="primary" size="md" className="flex-1">
-                    Inspecionar Score Fiscal
+                    <Gauge size={14} strokeWidth={1.5} />
+                    Raio-X Fiscal
                     <ArrowUpRight size={14} strokeWidth={1.5} />
                   </Button>
                   <Button variant="outline" size="md">
-                    Curva CATMAT
+                    <Scale size={14} strokeWidth={1.5} />
+                    CATMAT
                   </Button>
                 </div>
               </div>

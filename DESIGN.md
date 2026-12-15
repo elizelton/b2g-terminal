@@ -135,14 +135,14 @@ Antes de abrir/aprovar qualquer PR de frontend (`SPE-37` a `SPE-44`), valide:
 
 ---
 
-## 8. Anti-Slop Guardrails (Proibições Estritas — NEVER Rules)
+## 8. Anti-Slop Guardrails & Linguagem Bento (Precision Terminal)
 
-Para evitar a estética genérica de dashboards gerados por IA ("AI slop"), todo agente e desenvolvedor **NUNCA** deve:
+Para manter o visual com cara de produto real (Linear / Ramp / Vercel Bento Dark) — visualmente rico, escaneável e **nunca** com cara de "AI slop" — todo agente e desenvolvedor deve seguir:
 
-1. **NEVER use gradientes decorativos** em fundos, cards, títulos ou botões. A interface é **90% monocromática** (`#09090B` / `#111113` / `#27272A`); cor existe apenas para dado semântico.
-2. **NEVER coloque ícones decorativos dentro de círculos/quadrados coloridos** em cards de KPI. Um KPI profissional tem apenas: label `11px` uppercase + valor `24px` `JetBrains Mono tabular-nums` + metadado/delta discreto.
-3. **NEVER aninhe cards dentro de cards** nem use sombras pesadas (`shadow-lg`/`shadow-xl`) ou cantos exagerados (`rounded-2xl`). Use separação por bordas hairline `1px` (`#27272A`) e `rounded-md` (`6px`).
-4. **NEVER escreva copy de landing page ou emojis** dentro do terminal (nada de "Bem-vindo ao futuro!", "✨", "🚀"). Use substantivos técnicos diretos (`Radar Regional · Campos Gerais`, `Curva de Preços CATMAT`).
-5. **NEVER alinhe números à esquerda** em tabelas ou use fonte proporcional para moeda/CNPJ/percentuais.
-6. **NEVER coloque mais de 1 botão primário** por viewport/drawer. Ações secundárias devem ser `outline` ou `ghost`.
-7. **NEVER use ícones pesados ou inconsistentes:** use exclusivamente **`lucide-react`** com `strokeWidth={1.5}` (`16px` em controles, `14px` inline).
+1. **Bento Grid Assimétrico (`grid-cols-12`):** combine módulos de proporções complementares (`col-span-4`, `col-span-5`, `col-span-7`, `col-span-8`) com **micro-visualizações** (barras de distribuição, sparklines, medidores de score `0–100`) para reduzir blocos de texto puro.
+2. **Ícones Lucide com Propósito (`lucide-react`, `strokeWidth={1.5}`):** use ícones em KPIs, títulos de seção, badges de risco, ações e navegação. Em KPIs/cards, use containers discretos (`h-7 w-7 rounded-md border border-border-default bg-canvas/80`) — **NUNCA** bolinhas neon ou gradientes chamativos.
+3. **NEVER use gradientes decorativos ou arco-íris:** a interface permanece **85–90% monocromática** (`#09090B` / `#111113` / `#27272A`); cor só entra em dados semânticos (Emerald/Sky/Amber/Rose).
+4. **NEVER aninhe cards pesados nem use `shadow-lg`/`rounded-2xl`:** separação limpa por bordas hairline `1px` (`#27272A`) e `rounded-md` (`6px`).
+5. **NEVER escreva parágrafos promocionais ou emojis:** substitua frases longas por labels curtos + ícone + dado numérico (`tabular-nums`). Explicações didáticas ficam sob demanda em `<DomainTooltip />`.
+6. **NEVER alinhe números à esquerda** em tabelas ou use fonte proporcional para moeda/CNPJ/percentuais.
+7. **NEVER coloque mais de 1 botão primário** por viewport/drawer. Ações secundárias devem ser `outline` ou `ghost`.
