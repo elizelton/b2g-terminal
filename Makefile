@@ -43,7 +43,7 @@ test-unit: ## Roda testes unitários rápidos (sem dependências externas)
 
 test-integration: ## Roda testes de integração reais (build tag: integration, sem mocks)
 	@if [ -f go.mod ]; then \
-		go test -race -tags=integration -v -count=1 ./internal/...; \
+		go test -p 1 -race -tags=integration -v -count=1 ./internal/...; \
 	else \
 		echo "Modulo Go ainda nao inicializado — test-integration skipped"; \
 	fi
