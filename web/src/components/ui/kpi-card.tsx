@@ -9,6 +9,8 @@ interface KPICardProps {
   icon?: LucideIcon;
   tone?: "neutral" | "action" | "positive" | "warning" | "critical";
   sparkline?: number[];
+  active?: boolean;
+  onClick?: () => void;
   className?: string;
 }
 
@@ -71,12 +73,21 @@ export function KPICard({
   icon: Icon,
   tone = "neutral",
   sparkline,
+  active,
+  onClick,
   className,
 }: KPICardProps) {
+  const interactive = typeof onClick === "function";
+  const Tag = interactive ? "button" : "div";
+
   return (
-    <div
+    <Tag
+      type={interactive ? "button" : undefined}
+      onClick={onClick}
       className={cn(
-        "flex flex-col justify-between gap-2.5 rounded-md border border-border-default bg-surface p-4 transition-colors hover:border-border-strong",
+        "flex flex-col justify-between gap-2.5 rounded-md border border-border-default bg-surface p-4 text-left transition-colors hover:border-border-strong",
+        interactive && "cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-action",
+        active && "border-action bg-elevated/70",
         className,
       )}
     >
@@ -106,6 +117,6 @@ export function KPICard({
           {meta}
         </span>
       ) : null}
-    </div>
+    </Tag>
   );
 }

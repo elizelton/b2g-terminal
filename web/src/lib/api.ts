@@ -49,11 +49,11 @@ export interface HealthResponse {
 }
 
 export interface RegionalKPIs {
-  total_editais: number;
-  valor_total_estimado: number;
-  municipios_ativos: number;
-  orgaos_unicos: number;
-  ticket_medio: number;
+  total_editais: number | string;
+  volume_estimado: number;
+  volume_homologado: number;
+  municipios_ativos: number | string;
+  orgaos_ativos: number | string;
 }
 
 export interface RegionalTenderRow {
@@ -64,11 +64,36 @@ export interface RegionalTenderRow {
   codigo_ibge: string;
   municipio_nome: string;
   modalidade_nome: string;
+  situacao_nome: string;
   objeto_compra: string;
   valor_total_estimado: number;
-  data_publicacao_pncp: string;
-  score_fiscal?: number;
-  faixa_risco?: string;
+  valor_total_homologado: number;
+  data_publicacao: string;
+}
+
+export interface ExpiringContractRow {
+  numero_controle_contrato: string;
+  orgao_cnpj: string;
+  orgao_razao_social: string;
+  uf: string;
+  codigo_ibge: string;
+  cnpj_fornecedor: string;
+  razao_social_fornecedor: string;
+  objeto: string;
+  valor_global: number;
+  data_vigencia_fim: string;
+  dias_para_vencer: number;
+  contrato_orfao_ceis: boolean;
+  score_fiscal: number;
+  faixa_risco: string;
+}
+
+export interface ExpiringContractsResponse {
+  uf?: string;
+  days: number;
+  count: number;
+  contracts: ExpiringContractRow[];
+  query_ms: number;
 }
 
 export interface CompetitorSummary {
@@ -188,6 +213,14 @@ export const b2gApi = {
 
   organFiscal: (codigoIBGE: string) =>
     request<OrganFiscalResponse>(`/api/v1/organs/${encodeURIComponent(codigoIBGE)}/fiscal`),
+
+  expiringContracts: (params?: { uf?: string; days?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.uf) qs.set("uf", params.uf);
+    if (params?.days) qs.set("days", String(params.days));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<ExpiringContractsResponse>(`/api/v1/pre-edital/expiring${suffix}`);
+  },
 
   upsertCatalog: (tenantId: string, skus: CatalogSKUInput[]) =>
     request<{ tenant_id: string; upserted: number }>(
