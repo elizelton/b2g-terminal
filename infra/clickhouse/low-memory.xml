@@ -5,7 +5,6 @@
     </logger>
     <mark_cache_size>67108864</mark_cache_size>
     <uncompressed_cache_size>67108864</uncompressed_cache_size>
-    <background_pool_size>2</background_pool_size>
     <max_concurrent_queries>30</max_concurrent_queries>
 
     <!-- Desabilita logs internos verbosos para economizar RAM e SSD na VPS -->
