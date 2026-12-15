@@ -1,12 +1,21 @@
-import { ModulePlaceholder } from "@/components/layout/module-placeholder";
+import { Suspense } from "react";
+import { PriceIntelligence } from "@/components/prices/price-intelligence";
+import { Skeleton } from "@/components/ui/skeleton";
 
 export default function PricesPage() {
   return (
-    <ModulePlaceholder
-      title="Curva de Preços CATMAT & Simulador de Lance"
-      question="Qual preço unitário eu devo ofertar para ganhar com margem dentro da curva histórica p25/p50/p75?"
-      endpoint="GET /api/v1/prices/curve?catmat=...&uf=..."
-      issue="SPE-41 · M7.1"
-    />
+    <Suspense
+      fallback={
+        <div className="flex flex-col gap-4">
+          <Skeleton className="h-10 w-80" />
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+            <Skeleton className="h-80 w-full lg:col-span-7" />
+            <Skeleton className="h-80 w-full lg:col-span-5" />
+          </div>
+        </div>
+      }
+    >
+      <PriceIntelligence />
+    </Suspense>
   );
 }
