@@ -25,9 +25,11 @@ import {
   ShieldAlert,
   TrendingUp,
 } from "lucide-react";
+import { TenderDrawer } from "@/components/radar/tender-drawer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { DomainTooltip } from "@/components/ui/domain-tooltip";
 import { Input } from "@/components/ui/input";
 import { KPICard } from "@/components/ui/kpi-card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -76,6 +78,7 @@ export function RegionalRadar() {
     { id: "valor_total_estimado", desc: true },
   ]);
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [inspectedTender, setInspectedTender] = useState<RegionalTenderRow | null>(null);
 
   const updateParams = useCallback(
     (patch: Record<string, string>) => {
@@ -139,7 +142,7 @@ export function RegionalRadar() {
     });
   }, [rawTenders, modalidade, chip]);
 
-  // Keyboard navigation j / k / "/"
+  // Keyboard navigation j / k / Enter / "/"
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -158,11 +161,17 @@ export function RegionalRadar() {
       } else if (e.key === "k") {
         e.preventDefault();
         setSelectedIndex((i) => Math.max(i - 1, 0));
+      } else if (e.key === "Enter" && tab === "open" && inspectedTender === null) {
+        const current = filteredTenders[selectedIndex];
+        if (current) {
+          e.preventDefault();
+          setInspectedTender(current);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [filteredTenders.length]);
+  }, [filteredTenders, selectedIndex, tab, inspectedTender]);
 
   const columns = useMemo<ColumnDef<RegionalTenderRow>[]>(
     () => [
@@ -274,9 +283,12 @@ export function RegionalRadar() {
             <h1 className="text-lg font-semibold leading-tight tracking-[-0.02em] text-text-primary">
               Radar Regional · Campos Gerais ({uf})
             </h1>
-            <span className="font-mono-num text-[11px] text-text-muted">
-              TRIAGEM DE OPORTUNIDADES · TECLAS j/k NAVEGAM · / BUSCA
-            </span>
+            <div className="flex items-center gap-2 font-mono-num text-[11px] text-text-muted">
+              <span>TRIAGEM · j/k NAVEGAM · ENTER INSPECIONA · / BUSCA</span>
+              <DomainTooltip term="PNCP" label="PNCP" />
+              <DomainTooltip term="LIQUIDEZ_FISCAL" label="Liquidez" />
+              <DomainTooltip term="CEIS" label="CEIS" />
+            </div>
           </div>
         </div>
 
@@ -566,7 +578,10 @@ export function RegionalRadar() {
                   <TableRow
                     key={row.id}
                     selected={idx === selectedIndex}
-                    onClick={() => setSelectedIndex(idx)}
+                    onClick={() => {
+                      setSelectedIndex(idx);
+                      setInspectedTender(row.original);
+                    }}
                     className="cursor-pointer"
                   >
                     {row.getVisibleCells().map((cell) => {
@@ -655,6 +670,11 @@ export function RegionalRadar() {
           )}
         </Card>
       )}
+
+      <TenderDrawer
+        tender={inspectedTender}
+        onClose={() => setInspectedTender(null)}
+      />
     </div>
   );
 }
