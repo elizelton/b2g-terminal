@@ -37,7 +37,7 @@ type ItemResultadoRow struct {
 // PriceCurveStats representa a curva estatistica real de precos homologados por CATMAT.
 type PriceCurveStats struct {
 	CodigoCATMAT string  `json:"codigo_catmat"`
-	Amostras     uint64  `json:"amostras"`
+	Amostras     uint64  `json:"amostras,string"`
 	MinPrice     float64 `json:"min_price"`
 	P25          float64 `json:"p25"`
 	Median       float64 `json:"median"`
@@ -51,9 +51,9 @@ type CompetitorSummary struct {
 	CNPJVencedor string  `json:"cnpj_vencedor"`
 	RazaoSocial  string  `json:"razao_social"`
 	IsMEEPP      uint8   `json:"is_me_epp"`
-	ItensGanhos  uint64  `json:"itens_ganhos"`
+	ItensGanhos  uint64  `json:"itens_ganhos,string"`
 	ValorTotal   float64 `json:"valor_total"`
-	UFsAtuacao   uint64  `json:"ufs_atuacao"`
+	UFsAtuacao   uint64  `json:"ufs_atuacao,string"`
 }
 
 // InsertResultadosBatch insere um micro-batch de resultados homologados no ClickHouse.
