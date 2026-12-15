@@ -130,8 +130,7 @@ func (s *ClickHouseStore) QueryExpiringContracts(ctx context.Context, uf string,
 		SELECT
 			numero_controle_contrato, orgao_cnpj, orgao_razao_social, uf, codigo_ibge,
 			cnpj_fornecedor, razao_social_fornecedor, objeto, valor_global,
-			toString(data_vigencia_inicio) AS data_vigencia_inicio,
-			toString(data_vigencia_fim) AS data_vigencia_fim,
+			data_vigencia_inicio, data_vigencia_fim,
 			toString(ingested_at) AS ingested_at
 		FROM pncp_contratos FINAL
 		WHERE data_vigencia_fim >= today() AND data_vigencia_fim <= addDays(today(), %d)%s
