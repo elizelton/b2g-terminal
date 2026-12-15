@@ -1,0 +1,203 @@
+const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "").replace(/\/+$/, "");
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/json",
+      ...(init?.headers ?? {}),
+    },
+  });
+
+  if (!res.ok) {
+    let msg = `Erro HTTP ${res.status}`;
+    try {
+      const body = (await res.json()) as { error?: string };
+      if (body?.error) msg = body.error;
+    } catch {
+      // ignora erro de parse em respostas nao-JSON
+    }
+    throw new ApiError(res.status, msg);
+  }
+
+  return (await res.json()) as T;
+}
+
+export type Role = "admin" | "analyst" | "viewer";
+
+export interface AuthPrincipal {
+  user_id: string;
+  tenant_id: string;
+  email: string;
+  name: string;
+  role: Role;
+}
+
+export interface HealthResponse {
+  status: string;
+  auth: boolean;
+  time: string;
+}
+
+export interface RegionalKPIs {
+  total_editais: number;
+  valor_total_estimado: number;
+  municipios_ativos: number;
+  orgaos_unicos: number;
+  ticket_medio: number;
+}
+
+export interface RegionalTenderRow {
+  numero_controle_pncp: string;
+  orgao_cnpj: string;
+  orgao_razao_social: string;
+  uf: string;
+  codigo_ibge: string;
+  municipio_nome: string;
+  modalidade_nome: string;
+  objeto_compra: string;
+  valor_total_estimado: number;
+  data_publicacao_pncp: string;
+  score_fiscal?: number;
+  faixa_risco?: string;
+}
+
+export interface CompetitorSummary {
+  cnpj_vencedor: string;
+  razao_social_vencedor: string;
+  porte_vencedor: string;
+  itens_ganhos: number;
+  valor_total_ganho: number;
+  desconto_medio_pct: number;
+}
+
+export interface RegionalTendersResponse {
+  uf: string;
+  codigo_ibge?: string;
+  q?: string;
+  kpis: RegionalKPIs;
+  tenders: RegionalTenderRow[];
+  top_competitors: CompetitorSummary[];
+  query_ms: number;
+}
+
+export interface PriceCurveStats {
+  codigo_catmat: string;
+  amostras: number;
+  min: number;
+  p25: number;
+  median: number;
+  p75: number;
+  max: number;
+  avg_discount_pct: number;
+}
+
+export interface PriceCurveResponse {
+  curve: PriceCurveStats;
+  uf?: string;
+  query_ms: number;
+}
+
+export interface FiscalScoreRow {
+  codigo_ibge: string;
+  municipio_nome: string;
+  uf: string;
+  score: number;
+  faixa_risco: string;
+  capag_nota: string;
+  fatores_json: string;
+}
+
+export interface OrganFiscalResponse {
+  found: boolean;
+  score?: FiscalScoreRow;
+  fatores?: Record<string, unknown>;
+  query_ms: number;
+}
+
+export interface CatalogSKUInput {
+  sku_code: string;
+  codigo_catmat?: string;
+  descricao: string;
+  custo_unitario: number;
+  margem_minima_pct?: number;
+  min_score_fiscal?: number;
+  ufs_interesse?: string[];
+}
+
+export interface OpportunityAlert {
+  alert_id: string;
+  tenant_id: string;
+  numero_controle_pncp: string;
+  sku_code: string;
+  codigo_ibge: string;
+  uf: string;
+  margem_estimada_pct: number;
+  score_fiscal: number;
+  status: string;
+  created_at: string;
+}
+
+export interface AlertsResponse {
+  tenant_id: string;
+  count: number;
+  alerts: OpportunityAlert[];
+  query_ms: number;
+}
+
+export const b2gApi = {
+  health: () => request<HealthResponse>("/healthz"),
+
+  auth: {
+    login: (email: string, password: string) =>
+      request<{ user: AuthPrincipal }>("/api/v1/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ email, password }),
+      }),
+    logout: () =>
+      request<{ status: string }>("/api/v1/auth/logout", {
+        method: "POST",
+      }),
+    me: () => request<{ user: AuthPrincipal }>("/api/v1/auth/me"),
+  },
+
+  regionTenders: (params?: { uf?: string; ibge?: string; q?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.uf) qs.set("uf", params.uf);
+    if (params?.ibge) qs.set("ibge", params.ibge);
+    if (params?.q) qs.set("q", params.q);
+    if (params?.limit) qs.set("limit", String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<RegionalTendersResponse>(`/api/v1/region/tenders${suffix}`);
+  },
+
+  priceCurve: (catmat: string, uf?: string) => {
+    const qs = new URLSearchParams({ catmat });
+    if (uf) qs.set("uf", uf);
+    return request<PriceCurveResponse>(`/api/v1/prices/curve?${qs.toString()}`);
+  },
+
+  organFiscal: (codigoIBGE: string) =>
+    request<OrganFiscalResponse>(`/api/v1/organs/${encodeURIComponent(codigoIBGE)}/fiscal`),
+
+  upsertCatalog: (tenantId: string, skus: CatalogSKUInput[]) =>
+    request<{ tenant_id: string; upserted: number }>(
+      `/api/v1/tenants/${encodeURIComponent(tenantId)}/catalog`,
+      {
+        method: "POST",
+        body: JSON.stringify(skus),
+      },
+    ),
+
+  listAlerts: (tenantId: string) =>
+    request<AlertsResponse>(`/api/v1/tenants/${encodeURIComponent(tenantId)}/alerts`),
+};

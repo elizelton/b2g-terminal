@@ -13,7 +13,8 @@ Qualquer agente que opere neste repositório **DEVE** seguir estas regras sem ex
 - **Storage Transacional (OLTP):** PostgreSQL.
 - **ETL Batch Pesado:** DuckDB (dumps Receita Federal / SICONFI em Parquet).
 - **Observabilidade:** OpenTelemetry + Prometheus + Grafana.
-- **Target de Hardware:** 1 servidor bare-metal (32–64 GB RAM + NVMe). Ambiente local dev deve rodar com **< 6 GB RAM em idle**.
+- **Frontend (UX Terminal):** Next.js (App Router + TypeScript strict) com `output: 'export'` (Static Export servido pelo `b2g-api` Go — zero runtime Node.js na VPS), Tailwind CSS v4, `shadcn/ui`, TanStack Table/Query e Recharts. Toda alteração de UI **DEVE** seguir o styleguide `Precision Terminal` em `DESIGN.md`.
+- **Target de Hardware:** 1 servidor bare-metal (32–64 GB RAM + NVMe). Ambiente VPS atual (`1 vCPU / 3.8 GiB RAM`) deve permanecer abaixo de **2560 MiB RAM** em operação.
 
 ---
 
