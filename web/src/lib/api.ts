@@ -136,10 +136,17 @@ export interface FiscalScoreRow {
   codigo_ibge: string;
   municipio_nome: string;
   uf: string;
+  exercicio?: number;
+  periodo?: number;
+  formula_version?: string;
   score: number;
   faixa_risco: string;
   capag_nota: string;
-  fatores_json: string;
+  rap_sobre_rcl_pct?: number;
+  cobertura_caixa?: number;
+  despesa_pessoal_pct?: number;
+  populacao?: number | string;
+  fatores_json?: string;
 }
 
 export interface OrganFiscalResponse {
