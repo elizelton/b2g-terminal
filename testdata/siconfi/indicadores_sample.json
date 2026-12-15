@@ -1,0 +1,44 @@
+[
+  {
+    "codigo_ibge": "3550308",
+    "uf": "SP",
+    "municipio_nome": "Sao Paulo",
+    "exercicio": 2026,
+    "periodo": 4,
+    "receita_corrente_liquida": 92000000000.0,
+    "restos_a_pagar_processados": 1800000000.0,
+    "disponibilidade_caixa_liquida": 12500000000.0,
+    "despesa_pessoal_pct": 38.4,
+    "capag_nota": "A",
+    "populacao": 11451999,
+    "pib_per_capita": 72500.0
+  },
+  {
+    "codigo_ibge": "3106200",
+    "uf": "MG",
+    "municipio_nome": "Belo Horizonte",
+    "exercicio": 2026,
+    "periodo": 4,
+    "receita_corrente_liquida": 16500000000.0,
+    "restos_a_pagar_processados": 1485000000.0,
+    "disponibilidade_caixa_liquida": 1600000000.0,
+    "despesa_pessoal_pct": 49.2,
+    "capag_nota": "B",
+    "populacao": 2315560,
+    "pib_per_capita": 45800.0
+  },
+  {
+    "codigo_ibge": "2999999",
+    "uf": "BA",
+    "municipio_nome": "Municipio Estresse Fiscal (Exemplo)",
+    "exercicio": 2026,
+    "periodo": 4,
+    "receita_corrente_liquida": 120000000.0,
+    "restos_a_pagar_processados": 28800000.0,
+    "disponibilidade_caixa_liquida": -4500000.0,
+    "despesa_pessoal_pct": 58.7,
+    "capag_nota": "D",
+    "populacao": 42000,
+    "pib_per_capita": 14200.0
+  }
+]

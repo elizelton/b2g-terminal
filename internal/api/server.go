@@ -39,6 +39,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 	s.mux.HandleFunc("GET /api/v1/prices/curve", s.handlePriceCurve)
 	s.mux.HandleFunc("GET /api/v1/competitors/{cnpj}", s.handleCompetitor)
+	s.mux.HandleFunc("GET /api/v1/organs/{codigo_ibge}/fiscal", s.handleOrganFiscal)
 	s.mux.HandleFunc("GET /", s.handleIndex)
 }
 
@@ -123,6 +124,44 @@ func (s *Server) handleCompetitor(w http.ResponseWriter, r *http.Request) {
 		Historico: hist,
 		Perfil:    perfil,
 		QueryMS:   elapsedMS,
+	})
+}
+
+type OrganFiscalResponse struct {
+	Found   bool                    `json:"found"`
+	Score   *storage.FiscalScoreRow `json:"score,omitempty"`
+	Fatores json.RawMessage         `json:"fatores,omitempty"`
+	QueryMS float64                 `json:"query_ms"`
+}
+
+func (s *Server) handleOrganFiscal(w http.ResponseWriter, r *http.Request) {
+	ibge, err := contracts.NormalizeCodigoIBGE(r.PathValue("codigo_ibge"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	start := time.Now()
+	row, err := s.ch.QueryFiscalScoreByIBGE(r.Context(), ibge)
+	elapsedMS := float64(time.Since(start).Microseconds()) / 1000.0
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if row == nil {
+		writeJSON(w, http.StatusNotFound, OrganFiscalResponse{Found: false, QueryMS: elapsedMS})
+		return
+	}
+
+	var fatores json.RawMessage
+	if json.Valid([]byte(row.FatoresJSON)) {
+		fatores = json.RawMessage(row.FatoresJSON)
+	}
+	writeJSON(w, http.StatusOK, OrganFiscalResponse{
+		Found:   true,
+		Score:   row,
+		Fatores: fatores,
+		QueryMS: elapsedMS,
 	})
 }
 

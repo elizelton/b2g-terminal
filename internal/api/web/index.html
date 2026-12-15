@@ -63,6 +63,17 @@
         <pre id="curveOut">Digite um código CATMAT para calcular p25 / mediana / p75...</pre>
       </section>
     </div>
+
+    <section class="card" style="margin-top:20px;">
+      <h2>Score de Liquidez & Risco de Calote do Município (SICONFI / CAPAG / IBGE)</h2>
+      <div class="row">
+        <input id="ibgeInput" placeholder="Código IBGE 7 dígitos (ex: 3550308 SP, 3106200 BH, 2999999 Estresse)" value="2999999" />
+        <button onclick="searchFiscal()">Avaliar Risco</button>
+      </div>
+      <div id="fiscalBadges" style="margin-bottom:10px;"></div>
+      <div id="fiscalKpis" class="kpi"></div>
+      <pre id="fiscalOut">Digite um código IBGE para auditar Restos a Pagar, Cobertura de Caixa, CAPAG e LRF...</pre>
+    </section>
   </div>
 
   <script>
@@ -105,6 +116,28 @@
           <div>Latência<strong>${data.query_ms.toFixed(1)} ms</strong></div>`;
       }
       document.getElementById('curveOut').textContent = JSON.stringify(data, null, 2);
+    }
+
+    async function searchFiscal() {
+      const ibge = document.getElementById('ibgeInput').value.trim();
+      const res = await fetch('/api/v1/organs/' + encodeURIComponent(ibge) + '/fiscal');
+      const data = await res.json();
+      const badges = document.getElementById('fiscalBadges');
+      const kpis = document.getElementById('fiscalKpis');
+      badges.innerHTML = '';
+      kpis.innerHTML = '';
+      if (res.ok && data.score) {
+        const s = data.score;
+        const cls = s.faixa_risco === 'BAIXO_RISCO' ? 'badge-ok' : (s.faixa_risco === 'RISCO_MODERADO' ? 'badge-warn' : 'badge-danger');
+        badges.innerHTML = `<span class="badge ${cls}">${s.faixa_risco}</span><span class="badge badge-warn">CAPAG: ${s.capag_nota}</span><span class="badge badge-ok">${s.municipio_nome}/${s.uf}</span>`;
+        kpis.innerHTML = `
+          <div>Score Liquidez<strong>${Number(s.score).toFixed(1)} / 100</strong></div>
+          <div>RAP / RCL<strong>${Number(s.rap_sobre_rcl_pct).toFixed(1)}%</strong></div>
+          <div>Cobertura Caixa<strong>${Number(s.cobertura_caixa).toFixed(2)}x</strong></div>
+          <div>Pessoal (LRF)<strong>${Number(s.despesa_pessoal_pct).toFixed(1)}%</strong></div>
+          <div>Latência<strong>${data.query_ms.toFixed(1)} ms</strong></div>`;
+      }
+      document.getElementById('fiscalOut').textContent = JSON.stringify(data, null, 2);
     }
   </script>
 </body>
