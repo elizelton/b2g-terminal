@@ -1,4 +1,4 @@
-.PHONY: help up up-ci down lint test-unit test-integration verify-budget ci-guardrails verify smoke-live
+.PHONY: help up up-ci down lint test-unit test-integration verify-budget ci-guardrails verify verify-web smoke-live
 
 SHELL := /bin/bash
 MAX_IDLE_RAM_MB ?= 2560
@@ -53,6 +53,11 @@ verify-budget: ## Valida se containers ativos respeitam o limite de RAM (MAX_IDL
 
 verify: ci-guardrails lint test-unit ## Gate determinístico obrigatório antes de PR/Review
 	@echo "[OK] make verify concluido com sucesso"
+
+verify-web: ## Valida TypeScript, ESLint e Static Export (web/out) do frontend Next.js
+	@cd web && npm run typecheck && npm run lint && npm run build
+	@test -f web/out/index.html
+	@echo "[OK] make verify-web concluido com sucesso"
 
 smoke-live: ## Smoke test isolado contra APIs públicas reais (PNCP/SICONFI)
 	@if [ -f go.mod ]; then \

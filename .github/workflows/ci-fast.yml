@@ -46,3 +46,16 @@ jobs:
 
       - name: Run unit tests
         run: make test-unit
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: 'web/package-lock.json'
+
+      - name: Install web dependencies
+        run: npm --prefix web ci
+
+      - name: Run web verification (typecheck, lint & static export)
+        run: make verify-web
