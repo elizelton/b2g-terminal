@@ -39,6 +39,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
+	s.mux.HandleFunc("GET /api/v1/region/tenders", s.handleRegionalTenders)
 	s.mux.HandleFunc("GET /api/v1/prices/curve", s.handlePriceCurve)
 	s.mux.HandleFunc("GET /api/v1/competitors/{cnpj}", s.handleCompetitor)
 	s.mux.HandleFunc("GET /api/v1/organs/{codigo_ibge}/fiscal", s.handleOrganFiscal)
@@ -347,6 +348,49 @@ func (s *Server) handleSaudeIntelligence(w http.ResponseWriter, r *http.Request)
 	}
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+type RegionalTendersResponse struct {
+	UF             string                      `json:"uf"`
+	CodigoIBGE     string                      `json:"codigo_ibge,omitempty"`
+	Query          string                      `json:"q,omitempty"`
+	KPIs           storage.RegionalKPIs        `json:"kpis"`
+	Tenders        []storage.RegionalTenderRow `json:"tenders"`
+	TopCompetitors []storage.CompetitorSummary `json:"top_competitors"`
+	QueryMS        float64                     `json:"query_ms"`
+}
+
+func (s *Server) handleRegionalTenders(w http.ResponseWriter, r *http.Request) {
+	uf := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("uf")))
+	if uf == "" {
+		uf = "PR"
+	}
+	ibge := strings.TrimSpace(r.URL.Query().Get("ibge"))
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	limit := 25
+	if rawLim := strings.TrimSpace(r.URL.Query().Get("limit")); rawLim != "" {
+		if l, err := strconv.Atoi(rawLim); err == nil && l > 0 && l <= 100 {
+			limit = l
+		}
+	}
+
+	start := time.Now()
+	kpis, tenders, topComp, err := s.ch.QueryRegionalOverview(r.Context(), uf, ibge, q, limit)
+	elapsedMS := float64(time.Since(start).Microseconds()) / 1000.0
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, RegionalTendersResponse{
+		UF:             uf,
+		CodigoIBGE:     ibge,
+		Query:          q,
+		KPIs:           kpis,
+		Tenders:        tenders,
+		TopCompetitors: topComp,
+		QueryMS:        elapsedMS,
+	})
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
