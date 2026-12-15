@@ -40,6 +40,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/prices/curve", s.handlePriceCurve)
 	s.mux.HandleFunc("GET /api/v1/competitors/{cnpj}", s.handleCompetitor)
 	s.mux.HandleFunc("GET /api/v1/organs/{codigo_ibge}/fiscal", s.handleOrganFiscal)
+	s.mux.HandleFunc("POST /api/v1/tenants/{tenant_id}/catalog", s.handleUpsertCatalog)
+	s.mux.HandleFunc("GET /api/v1/tenants/{tenant_id}/alerts", s.handleListAlerts)
 	s.mux.HandleFunc("GET /", s.handleIndex)
 }
 
@@ -162,6 +164,61 @@ func (s *Server) handleOrganFiscal(w http.ResponseWriter, r *http.Request) {
 		Score:   row,
 		Fatores: fatores,
 		QueryMS: elapsedMS,
+	})
+}
+
+func (s *Server) handleUpsertCatalog(w http.ResponseWriter, r *http.Request) {
+	tenantID := strings.TrimSpace(r.PathValue("tenant_id"))
+	if tenantID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "tenant_id obrigatorio"})
+		return
+	}
+	var skus []storage.CatalogSKU
+	if err := json.NewDecoder(r.Body).Decode(&skus); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "json invalido: " + err.Error()})
+		return
+	}
+	for i := range skus {
+		skus[i].TenantID = tenantID
+		if skus[i].MargemMinimaPct <= 0 {
+			skus[i].MargemMinimaPct = 15.0
+		}
+		if skus[i].MinScoreFiscal <= 0 {
+			skus[i].MinScoreFiscal = 50.0
+		}
+	}
+	if err := s.pg.UpsertCatalogSKUsBatch(r.Context(), skus); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tenant_id": tenantID, "upserted": len(skus)})
+}
+
+type AlertsResponse struct {
+	TenantID string                     `json:"tenant_id"`
+	Count    int                        `json:"count"`
+	Alerts   []storage.OpportunityAlert `json:"alerts"`
+	QueryMS  float64                    `json:"query_ms"`
+}
+
+func (s *Server) handleListAlerts(w http.ResponseWriter, r *http.Request) {
+	tenantID := strings.TrimSpace(r.PathValue("tenant_id"))
+	if tenantID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "tenant_id obrigatorio"})
+		return
+	}
+	start := time.Now()
+	alerts, err := s.pg.ListOpportunityAlerts(r.Context(), tenantID, 50)
+	elapsedMS := float64(time.Since(start).Microseconds()) / 1000.0
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, AlertsResponse{
+		TenantID: tenantID,
+		Count:    len(alerts),
+		Alerts:   alerts,
+		QueryMS:  elapsedMS,
 	})
 }
 
