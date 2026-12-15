@@ -1,0 +1,35 @@
+[
+  {
+    "numeroItem": 1,
+    "descricao": "DIPIRONA SODICA 500MG COMPRIMIDO",
+    "materialOuServico": "M",
+    "codigoCatalogo": "267203",
+    "unidadeMedida": "COMPRIMIDO",
+    "quantidade": 100000,
+    "valorUnitarioEstimado": 0.25,
+    "valorTotal": 25000.00,
+    "beneficioMicroEmpresa": true
+  },
+  {
+    "numeroItem": 2,
+    "descricao": "CLORETO DE SODIO 0,9% SOLUCAO INJETAVEL 500ML",
+    "materialOuServico": "M",
+    "codigoCatalogo": "268236",
+    "unidadeMedida": "FRASCO",
+    "quantidade": 20000,
+    "valorUnitarioEstimado": 4.80,
+    "valorTotal": 96000.00,
+    "beneficioMicroEmpresa": false
+  },
+  {
+    "numeroItem": 3,
+    "descricao": "DIPIRONA SODICA 500MG COMPRIMIDO (LOTE RESERVADO)",
+    "materialOuServico": "M",
+    "codigoCatalogo": "267203",
+    "unidadeMedida": "COMPRIMIDO",
+    "quantidade": 50000,
+    "valorUnitarioEstimado": 0.26,
+    "valorTotal": 13000.00,
+    "beneficioMicroEmpresa": true
+  }
+]
