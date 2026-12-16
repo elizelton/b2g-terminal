@@ -24,6 +24,7 @@ type Server struct {
 	auth       *auth.Service
 	pncpClient *pncp.Client
 	cnpjClient *enrichment.CNPJClient
+	ceisClient *enrichment.CEISClient
 	webDistDir string
 	mux        *http.ServeMux
 	handler    http.Handler
@@ -60,11 +61,19 @@ func WithCNPJClient(c *enrichment.CNPJClient) Option {
 	}
 }
 
+// WithCEISClient injeta um cliente de sincronizacao CEIS customizado (ex.: stub HTTP em testes).
+func WithCEISClient(c *enrichment.CEISClient) Option {
+	return func(s *Server) {
+		s.ceisClient = c
+	}
+}
+
 func NewServer(ch *storage.ClickHouseStore, pg *storage.PostgresStore, opts ...Option) *Server {
 	s := &Server{
 		ch:         ch,
 		pg:         pg,
 		cnpjClient: enrichment.NewCNPJClient(),
+		ceisClient: enrichment.NewCEISClient(),
 		mux:        http.NewServeMux(),
 	}
 	for _, opt := range opts {
@@ -97,6 +106,7 @@ func (s *Server) routes() {
 	s.mux.Handle("POST /api/v1/admin/users", s.protect(http.HandlerFunc(s.handleAdminCreateUser), adminOnly...))
 	s.mux.Handle("PATCH /api/v1/admin/users/{id}", s.protect(http.HandlerFunc(s.handleAdminUpdateUser), adminOnly...))
 	s.mux.Handle("POST /api/v1/admin/sync/deep", s.protect(http.HandlerFunc(s.handleAdminDeepSync), adminOnly...))
+	s.mux.Handle("POST /api/v1/admin/sync/ceis", s.protect(http.HandlerFunc(s.handleAdminCEISSync), adminOnly...))
 
 	// Inteligencia B2G (viewer, analyst, admin)
 	allRoles := []auth.Role{auth.RoleViewer, auth.RoleAnalyst, auth.RoleAdmin}

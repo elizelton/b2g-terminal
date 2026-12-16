@@ -558,3 +558,106 @@ func TestEnrichTopWinners_AndVerdictEnrichment(t *testing.T) {
 		t.Fatalf("risco QSA ausente: %+v", verdict.Riscos)
 	}
 }
+
+func TestAPI_AdminCEISSyncRBAC(t *testing.T) {
+	ceisStub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		_, _ = w.Write([]byte("CPF OU CNPJ DO SANCIONADO;TIPO DE SANÇÃO;ÓRGÃO SANCIONADOR;DATA INÍCIO SANÇÃO;DATA FINAL SANÇÃO\n11.222.333/0001-81;Impedimento;CGU;01/01/2026;31/12/2027\n"))
+	}))
+	defer ceisStub.Close()
+
+	authSvc, err := auth.NewService(auth.Config{
+		Secret: "unit-test-ceis-rbac-secret-32b!!",
+		TTL:    time.Hour,
+	})
+	if err != nil {
+		t.Fatalf("auth.NewService: %v", err)
+	}
+
+	ceisClient := enrichment.NewCEISClientWithBase(ceisStub.URL, ceisStub.Client())
+	srv := NewServer(nil, nil, WithAuth(authSvc), WithCEISClient(ceisClient))
+
+	// Sem autenticacao -> 401
+	unauthReq := httptest.NewRequest(http.MethodPost, "/api/v1/admin/sync/ceis", nil)
+	unauthRec := httptest.NewRecorder()
+	srv.ServeHTTP(unauthRec, unauthReq)
+	if unauthRec.Code != http.StatusUnauthorized {
+		t.Fatalf("esperado 401 sem token, obtido=%d", unauthRec.Code)
+	}
+
+	// Viewer -> 403
+	viewerTok, _ := authSvc.IssueToken(auth.Principal{
+		UserID: "u-v", TenantID: "t-1", Email: "v@b2g.io", Name: "Viewer", Role: auth.RoleViewer,
+	})
+	viewerReq := httptest.NewRequest(http.MethodPost, "/api/v1/admin/sync/ceis", nil)
+	viewerReq.AddCookie(&http.Cookie{Name: auth.DefaultCookieName, Value: viewerTok})
+	viewerRec := httptest.NewRecorder()
+	srv.ServeHTTP(viewerRec, viewerReq)
+	if viewerRec.Code != http.StatusForbidden {
+		t.Fatalf("esperado 403 para viewer em POST /admin/sync/ceis, obtido=%d", viewerRec.Code)
+	}
+
+	// Analyst -> 403
+	analystTok, _ := authSvc.IssueToken(auth.Principal{
+		UserID: "u-a", TenantID: "t-1", Email: "a@b2g.io", Name: "Analyst", Role: auth.RoleAnalyst,
+	})
+	analystReq := httptest.NewRequest(http.MethodPost, "/api/v1/admin/sync/ceis", nil)
+	analystReq.AddCookie(&http.Cookie{Name: auth.DefaultCookieName, Value: analystTok})
+	analystRec := httptest.NewRecorder()
+	srv.ServeHTTP(analystRec, analystReq)
+	if analystRec.Code != http.StatusForbidden {
+		t.Fatalf("esperado 403 para analyst em POST /admin/sync/ceis, obtido=%d", analystRec.Code)
+	}
+
+	// Admin passa pelo RBAC (sem Postgres -> 503 postgres indisponivel)
+	adminTok, _ := authSvc.IssueToken(auth.Principal{
+		UserID: "u-adm", TenantID: "t-1", Email: "adm@b2g.io", Name: "Admin", Role: auth.RoleAdmin,
+	})
+	adminReq := httptest.NewRequest(http.MethodPost, "/api/v1/admin/sync/ceis", nil)
+	adminReq.AddCookie(&http.Cookie{Name: auth.DefaultCookieName, Value: adminTok})
+	adminRec := httptest.NewRecorder()
+	srv.ServeHTTP(adminRec, adminReq)
+	if adminRec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("esperado 503 para admin sem postgres, obtido=%d body=%s", adminRec.Code, adminRec.Body.String())
+	}
+}
+
+func TestApplyEnrichmentToVerdict_CEISSanction(t *testing.T) {
+	end := time.Date(2027, 12, 31, 0, 0, 0, 0, time.UTC)
+	summaryWithDate := formatCEISSanctionSummary(storage.CEISSanctionRecord{
+		CNPJ:             "11222333000181",
+		TipoSancao:       "Impedimento",
+		OrgaoSancionador: "Órgão X",
+		DataFim:          &end,
+	})
+	if summaryWithDate != "Impedimento (Órgão X) — vigência até 31/12/2027" {
+		t.Fatalf("resumo CEIS inesperado: %q", summaryWithDate)
+	}
+
+	summaryNoDate := formatCEISSanctionSummary(storage.CEISSanctionRecord{
+		CNPJ:             "11222333000181",
+		TipoSancao:       "Impedimento",
+		OrgaoSancionador: "Órgão X",
+	})
+	if summaryNoDate != "Impedimento (Órgão X)" {
+		t.Fatalf("resumo CEIS sem data fim inesperado: %q", summaryNoDate)
+	}
+
+	verdict := DecisionVerdict{}
+	winners := []EnrichedCompetitor{
+		{
+			CNPJ:                "11222333000181",
+			RazaoSocial:         "CONCORRENTE IMPEDIDO LTDA",
+			IsSanctionedCEIS:    true,
+			CEISSanctionSummary: summaryWithDate,
+		},
+	}
+	applyEnrichmentToVerdict(&verdict, winners, nil)
+	if len(verdict.FatoresPositivos) != 1 {
+		t.Fatalf("esperado 1 fator positivo CEIS, obtido %+v", verdict.FatoresPositivos)
+	}
+	want := "Espaço competitivo aberto: concorrente habitual (CONCORRENTE IMPEDIDO LTDA) consta como impedido no CEIS (CGU)"
+	if verdict.FatoresPositivos[0] != want {
+		t.Fatalf("fator positivo CEIS inesperado:\nobtido: %q\ndesejado: %q", verdict.FatoresPositivos[0], want)
+	}
+}

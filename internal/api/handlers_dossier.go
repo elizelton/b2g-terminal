@@ -44,6 +44,8 @@ type EnrichedCompetitor struct {
 	CNAEPrincipal       string   `json:"cnae_principal,omitempty"`
 	SituacaoCadastral   string   `json:"situacao_cadastral,omitempty"`
 	SharedPartners      []string `json:"shared_partners,omitempty"`
+	IsSanctionedCEIS    bool     `json:"is_sanctioned_ceis"`
+	CEISSanctionSummary string   `json:"ceis_sanction_summary,omitempty"`
 	Enriched            bool     `json:"enriched"`
 }
 
@@ -377,6 +379,29 @@ func (s *Server) enrichTopWinners(
 			})
 		}
 	}
+
+	if s.pg != nil && len(results) > 0 {
+		allCNPJs := make([]string, 0, limit)
+		for _, k := range lookupKeys {
+			if k != "" {
+				allCNPJs = append(allCNPJs, k)
+			}
+		}
+		if len(allCNPJs) > 0 {
+			if ceisByCNPJ, err := s.pg.QueryActiveCEISByCNPJs(ctx, allCNPJs); err == nil && len(ceisByCNPJ) > 0 {
+				for i := 0; i < limit; i++ {
+					if lookupKeys[i] == "" {
+						continue
+					}
+					if sanctions := ceisByCNPJ[lookupKeys[i]]; len(sanctions) > 0 {
+						results[i].IsSanctionedCEIS = true
+						results[i].CEISSanctionSummary = formatCEISSanctionSummary(sanctions[0])
+					}
+				}
+			}
+		}
+	}
+
 	return results, alerts
 }
 
@@ -436,6 +461,22 @@ func (s *Server) loadOrFetchSupplierProfile(
 	return prof, true
 }
 
+func formatCEISSanctionSummary(rec storage.CEISSanctionRecord) string {
+	label := strings.TrimSpace(rec.TipoSancao)
+	if label == "" {
+		label = "Impedimento"
+	}
+	orgao := strings.TrimSpace(rec.OrgaoSancionador)
+	summary := label
+	if orgao != "" {
+		summary = fmt.Sprintf("%s (%s)", label, orgao)
+	}
+	if rec.DataFim != nil {
+		summary = fmt.Sprintf("%s — vigência até %s", summary, rec.DataFim.Format("02/01/2006"))
+	}
+	return summary
+}
+
 func applyEnrichmentToVerdict(
 	decision *DecisionVerdict,
 	winners []EnrichedCompetitor,
@@ -444,13 +485,24 @@ func applyEnrichmentToVerdict(
 	if decision == nil {
 		return
 	}
+	addedOtherState := false
 	for _, w := range winners {
-		if w.ProximityLevel == "other_state" {
+		if !addedOtherState && w.ProximityLevel == "other_state" {
 			decision.FatoresPositivos = append(
 				decision.FatoresPositivos,
 				"Concorrente habitual vem de outro estado — potencial vantagem logística para PME local",
 			)
-			break
+			addedOtherState = true
+		}
+		if w.IsSanctionedCEIS {
+			name := strings.TrimSpace(w.RazaoSocial)
+			if name == "" {
+				name = w.CNPJ
+			}
+			decision.FatoresPositivos = append(
+				decision.FatoresPositivos,
+				"Espaço competitivo aberto: concorrente habitual ("+name+") consta como impedido no CEIS (CGU)",
+			)
 		}
 	}
 	if len(alerts) > 0 {

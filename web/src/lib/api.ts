@@ -227,6 +227,8 @@ export interface EnrichedCompetitor {
   cnae_principal?: string;
   situacao_cadastral?: string;
   shared_partners?: string[];
+  is_sanctioned_ceis?: boolean;
+  ceis_sanction_summary?: string;
   enriched: boolean;
 }
 

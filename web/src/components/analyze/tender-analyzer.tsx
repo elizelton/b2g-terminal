@@ -9,6 +9,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
+  Ban,
   Bookmark,
   Building2,
   Calculator,
@@ -1199,83 +1200,118 @@ export function TenderAnalyzer() {
                   );
                 }
 
-                return topWinners.map((w, idx) => {
-                  const proximityBadge = getProximityBadgeMeta(w);
-                  const hasSharedPartner = Boolean(w.shared_partners && w.shared_partners.length > 0);
-                  const profileCnpj = normalizeCNPJ(w.cnpj) || w.cnpj;
+                const hasSanctionedWinner = topWinners.some(
+                  (w) => w.is_sanctioned_ceis === true,
+                );
 
-                  return (
-                    <div
-                      key={w.cnpj || `${idx}`}
-                      className="flex flex-col gap-2 rounded-md border border-border-default bg-canvas p-3"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="truncate text-[12px] font-medium text-text-primary">
-                            #{idx + 1} · {w.razao_social || "Fornecedor"}
-                          </div>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono-num text-[11px] text-text-muted">
-                            <span>{formatCNPJ(w.cnpj)}</span>
-                            <span aria-hidden="true">·</span>
-                            <span title={formatBRL(w.valor_total)}>
-                              {formatInteger(w.vitorias)}{" "}
-                              {w.vitorias === 1 ? "vitória" : "vitórias"} ·{" "}
-                              {formatCompactBRL(w.valor_total)}
-                            </span>
-                          </div>
-                        </div>
-                        <Link href={`/competitors/?cnpj=${profileCnpj}`} className="shrink-0">
-                          <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px]">
-                            Ver perfil <ArrowUpRight size={11} strokeWidth={1.5} />
-                          </Button>
-                        </Link>
+                return (
+                  <>
+                    {hasSanctionedWinner ? (
+                      <div className="flex items-start gap-2 rounded-md border border-positive/30 bg-positive/10 px-3 py-2 text-[12px] text-positive">
+                        <ShieldCheck size={14} strokeWidth={1.5} className="mt-0.5 shrink-0" />
+                        <span>
+                          Espaço competitivo aberto: concorrente habitual consta como impedido de
+                          licitar no CEIS (CGU).
+                        </span>
                       </div>
+                    ) : null}
 
-                      {w.porte || proximityBadge || hasSharedPartner ? (
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {w.porte ? (
-                            <Badge variant="neutral">{w.porte}</Badge>
+                    {topWinners.map((w, idx) => {
+                      const proximityBadge = getProximityBadgeMeta(w);
+                      const hasSharedPartner = Boolean(
+                        w.shared_partners && w.shared_partners.length > 0,
+                      );
+                      const isSanctionedCeis = w.is_sanctioned_ceis === true;
+                      const profileCnpj = normalizeCNPJ(w.cnpj) || w.cnpj;
+
+                      return (
+                        <div
+                          key={w.cnpj || `${idx}`}
+                          className="flex flex-col gap-2 rounded-md border border-border-default bg-canvas p-3"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="truncate text-[12px] font-medium text-text-primary">
+                                #{idx + 1} · {w.razao_social || "Fornecedor"}
+                              </div>
+                              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono-num text-[11px] text-text-muted">
+                                <span>{formatCNPJ(w.cnpj)}</span>
+                                <span aria-hidden="true">·</span>
+                                <span title={formatBRL(w.valor_total)}>
+                                  {formatInteger(w.vitorias)}{" "}
+                                  {w.vitorias === 1 ? "vitória" : "vitórias"} ·{" "}
+                                  {formatCompactBRL(w.valor_total)}
+                                </span>
+                              </div>
+                            </div>
+                            <Link href={`/competitors/?cnpj=${profileCnpj}`} className="shrink-0">
+                              <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px]">
+                                Ver perfil <ArrowUpRight size={11} strokeWidth={1.5} />
+                              </Button>
+                            </Link>
+                          </div>
+
+                          {w.porte || proximityBadge || hasSharedPartner || isSanctionedCeis ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {w.porte ? (
+                                <Badge variant="neutral">{w.porte}</Badge>
+                              ) : null}
+                              {proximityBadge ? (
+                                <Badge variant={proximityBadge.variant}>
+                                  {proximityBadge.label}
+                                </Badge>
+                              ) : null}
+                              {hasSharedPartner ? (
+                                <Badge
+                                  variant="warning"
+                                  title={w.shared_partners?.join(", ")}
+                                >
+                                  <AlertTriangle size={11} strokeWidth={1.5} />
+                                  Sócio em comum
+                                </Badge>
+                              ) : null}
+                              {isSanctionedCeis ? (
+                                <Badge variant="critical">
+                                  <Ban size={11} strokeWidth={1.5} />
+                                  Impedido de licitar (CEIS)
+                                </Badge>
+                              ) : null}
+                            </div>
                           ) : null}
-                          {proximityBadge ? (
-                            <Badge variant={proximityBadge.variant}>{proximityBadge.label}</Badge>
+
+                          {w.ceis_sanction_summary ? (
+                            <p className="text-[11px] leading-snug text-text-secondary">
+                              {w.ceis_sanction_summary}
+                            </p>
                           ) : null}
-                          {hasSharedPartner ? (
-                            <Badge
-                              variant="warning"
-                              title={w.shared_partners?.join(", ")}
-                            >
-                              <AlertTriangle size={11} strokeWidth={1.5} />
-                              Sócio em comum
-                            </Badge>
+
+                          {w.enriched &&
+                          (w.data_inicio_atividade ||
+                            w.capital_social !== undefined ||
+                            w.cnae_principal) ? (
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-t border-border-default/60 pt-1.5 text-[11px] text-text-muted">
+                              {w.data_inicio_atividade ? (
+                                <span className="font-mono-num">
+                                  Abertura: {formatDateBR(w.data_inicio_atividade)}
+                                </span>
+                              ) : null}
+                              {w.capital_social !== undefined ? (
+                                <span className="font-mono-num">
+                                  Capital: {formatBRL(w.capital_social)}
+                                </span>
+                              ) : null}
+                              {w.cnae_principal ? (
+                                <span className="min-w-0 truncate" title={w.cnae_principal}>
+                                  CNAE: {w.cnae_principal}
+                                </span>
+                              ) : null}
+                            </div>
                           ) : null}
                         </div>
-                      ) : null}
-
-                      {w.enriched &&
-                      (w.data_inicio_atividade ||
-                        w.capital_social !== undefined ||
-                        w.cnae_principal) ? (
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-t border-border-default/60 pt-1.5 text-[11px] text-text-muted">
-                          {w.data_inicio_atividade ? (
-                            <span className="font-mono-num">
-                              Abertura: {formatDateBR(w.data_inicio_atividade)}
-                            </span>
-                          ) : null}
-                          {w.capital_social !== undefined ? (
-                            <span className="font-mono-num">
-                              Capital: {formatBRL(w.capital_social)}
-                            </span>
-                          ) : null}
-                          {w.cnae_principal ? (
-                            <span className="min-w-0 truncate" title={w.cnae_principal}>
-                              CNAE: {w.cnae_principal}
-                            </span>
-                          ) : null}
-                        </div>
-                      ) : null}
-                    </div>
-                  );
-                });
+                      );
+                    })}
+                  </>
+                );
               })()}
             </CardContent>
           </Card>
