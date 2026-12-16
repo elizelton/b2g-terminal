@@ -14,9 +14,10 @@ import (
 type ItemRaw struct {
 	NumeroItem            int     `json:"numeroItem"`
 	Descricao             string  `json:"descricao"`
-	MaterialOuServico     string  `json:"materialOuServico"`
-	CodigoCatalogo        string  `json:"codigoCatalogo"`
-	UnidadeMedida         string  `json:"unidadeMedida"`
+	MaterialOuServico      string  `json:"materialOuServico"`
+	CodigoCatalogo         string  `json:"codigoCatalogo"`
+	CatalogoCodigoItem     string  `json:"catalogoCodigoItem"`
+	UnidadeMedida          string  `json:"unidadeMedida"`
 	Quantidade            float64 `json:"quantidade"`
 	ValorUnitarioEstimado  float64 `json:"valorUnitarioEstimado"`
 	ValorTotal             float64 `json:"valorTotal"`
