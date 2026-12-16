@@ -604,43 +604,32 @@ export function TenderDrawer({ tender, decisionRecord, onClose }: TenderDrawerPr
 
               {/* Ações Contextuais Inteligentes */}
               <div className="mt-auto flex flex-wrap items-center gap-2 pt-2">
+                <Link
+                  href={`/analyze/?id=${encodeURIComponent(tender.numero_controle_pncp)}`}
+                  className="flex-1"
+                >
+                  <Button variant="primary" size="md" className="w-full">
+                    <Scale size={14} strokeWidth={1.5} />
+                    Abrir Análise Guiada (4 etapas)
+                    <ArrowUpRight size={14} strokeWidth={1.5} />
+                  </Button>
+                </Link>
                 {firstCatmatItem ? (
                   <Link
                     href={`/prices/?catmat=${encodeURIComponent(firstCatmatItem.codigo_catmat)}&uf=${encodeURIComponent(tender.uf)}`}
-                    className="flex-1"
                   >
-                    <Button variant="primary" size="md" className="w-full">
-                      <Scale size={14} strokeWidth={1.5} />
-                      Simular Preço (CATMAT {firstCatmatItem.codigo_catmat})
-                      <ArrowUpRight size={14} strokeWidth={1.5} />
+                    <Button variant="outline" size="md">
+                      CATMAT {firstCatmatItem.codigo_catmat}
                     </Button>
                   </Link>
-                ) : items.length > 0 && activeTab !== "itens" ? (
-                  <Button
-                    type="button"
-                    variant="primary"
-                    size="md"
-                    className="flex-1"
-                    onClick={() => setActiveTab("itens")}
-                  >
-                    <Package size={14} strokeWidth={1.5} />
-                    Ver {items.length} Itens do Edital
-                  </Button>
                 ) : (
-                  <Link href={`/prices/?uf=${encodeURIComponent(tender.uf)}`} className="flex-1">
-                    <Button variant="outline" size="md" className="w-full">
-                      <Scale size={14} strokeWidth={1.5} />
-                      Preços da Região ({tender.uf})
-                      <ArrowUpRight size={14} strokeWidth={1.5} />
+                  <Link href={`/fiscal/?ibge=${tender.codigo_ibge}`}>
+                    <Button variant="outline" size="md">
+                      <Gauge size={14} strokeWidth={1.5} />
+                      Fiscal
                     </Button>
                   </Link>
                 )}
-                <Link href={`/fiscal/?ibge=${tender.codigo_ibge}`}>
-                  <Button variant="outline" size="md">
-                    <Gauge size={14} strokeWidth={1.5} />
-                    Raio-X Fiscal
-                  </Button>
-                </Link>
                 {pncpUrl ? (
                   <a href={pncpUrl} target="_blank" rel="noreferrer">
                     <Button variant="ghost" size="icon" title="Abrir no portal oficial PNCP">

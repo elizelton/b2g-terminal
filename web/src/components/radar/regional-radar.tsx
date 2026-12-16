@@ -336,10 +336,19 @@ export function RegionalRadar() {
         ),
         meta: { numeric: true },
         cell: ({ row }) => (
-          <span className="inline-flex items-center gap-1 font-mono-num text-text-secondary">
-            <Clock size={12} strokeWidth={1.5} className="text-text-muted" />
-            {formatDateBR(row.original.data_publicacao)}
-          </span>
+          <div className="flex items-center justify-end gap-2">
+            <span className="inline-flex items-center gap-1 font-mono-num text-text-secondary">
+              <Clock size={12} strokeWidth={1.5} className="text-text-muted" />
+              {formatDateBR(row.original.data_publicacao)}
+            </span>
+            <Link
+              href={`/analyze/?id=${encodeURIComponent(row.original.numero_controle_pncp)}`}
+              onClick={(e) => e.stopPropagation()}
+              className="rounded border border-border-default bg-canvas px-2 py-0.5 text-[11px] font-medium text-action transition-colors hover:border-action hover:bg-action/10"
+            >
+              Analisar
+            </Link>
+          </div>
         ),
       },
     ],
