@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/elizelton/b2g-terminal/internal/auth"
+	"github.com/elizelton/b2g-terminal/internal/pncp"
 	"github.com/elizelton/b2g-terminal/internal/storage"
 )
 
@@ -417,5 +419,65 @@ func TestBuildComparison_MEEPPBonusAndLabels(t *testing.T) {
 	}
 	if top.AdherenceScore <= second.AdherenceScore {
 		t.Fatalf("bonus ME/EPP deveria elevar adherence_score: top=%d second=%d", top.AdherenceScore, second.AdherenceScore)
+	}
+}
+
+func TestAPI_TenderAudit(t *testing.T) {
+	pncpStub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/orgaos/76175884000187/compras/2026/42/arquivos" {
+			_ = json.NewEncoder(w).Encode([]pncp.ArquivoRaw{})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer pncpStub.Close()
+
+	authSvc, err := auth.NewService(auth.Config{
+		Secret: "unit-test-audit-secret-32-bytes!",
+		TTL:    time.Hour,
+	})
+	if err != nil {
+		t.Fatalf("auth.NewService: %v", err)
+	}
+
+	pncpClient := pncp.NewClient(pncp.WithBaseURL(pncpStub.URL), pncp.WithRateLimit(50, 50))
+	srv := NewServer(nil, nil, WithAuth(authSvc), WithPNCPClient(pncpClient))
+
+	// Sem token -> 401
+	unauthReq := httptest.NewRequest(http.MethodGet, "/api/v1/tenders/audit?numero_controle=76175884000187-1-000042/2026", nil)
+	unauthRec := httptest.NewRecorder()
+	srv.ServeHTTP(unauthRec, unauthReq)
+	if unauthRec.Code != http.StatusUnauthorized {
+		t.Fatalf("esperado 401 sem token, obtido=%d", unauthRec.Code)
+	}
+
+	viewerTok, _ := authSvc.IssueToken(auth.Principal{
+		UserID: "u-v", TenantID: "t-1", Email: "v@b2g.io", Name: "Viewer", Role: auth.RoleViewer,
+	})
+
+	// Sem numero_controle -> 400
+	badReq := httptest.NewRequest(http.MethodGet, "/api/v1/tenders/audit", nil)
+	badReq.AddCookie(&http.Cookie{Name: auth.DefaultCookieName, Value: viewerTok})
+	badRec := httptest.NewRecorder()
+	srv.ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("esperado 400 sem numero_controle, obtido=%d", badRec.Code)
+	}
+
+	// Com numero_controle valido -> 200
+	okReq := httptest.NewRequest(http.MethodGet, "/api/v1/tenders/audit?numero_controle=76175884000187-1-000042/2026", nil)
+	okReq.AddCookie(&http.Cookie{Name: auth.DefaultCookieName, Value: viewerTok})
+	okRec := httptest.NewRecorder()
+	srv.ServeHTTP(okRec, okReq)
+	if okRec.Code != http.StatusOK {
+		t.Fatalf("esperado 200 em /tenders/audit, obtido=%d body=%s", okRec.Code, okRec.Body.String())
+	}
+
+	var out pncp.EditalAuditResult
+	if err := json.Unmarshal(okRec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if out.NumeroControlePNCP != "76175884000187-1-000042/2026" || out.ContainerType != "none" || len(out.Findings) != 6 {
+		t.Fatalf("resposta inesperada: %+v", out)
 	}
 }

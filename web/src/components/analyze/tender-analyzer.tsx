@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -14,11 +14,16 @@ import {
   Calculator,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
+  FileSearch,
   FileText,
   Landmark,
+  Loader2,
   Lock,
   Package,
+  RefreshCw,
   Save,
   Scale,
   ShieldCheck,
@@ -41,7 +46,12 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { b2gApi, type DecisionStatus } from "@/lib/api";
+import {
+  b2gApi,
+  type AuditFinding,
+  type DecisionStatus,
+  type EditalAuditResult,
+} from "@/lib/api";
 import {
   formatBRL,
   formatCNPJ,
@@ -102,6 +112,258 @@ function translateVerdict(v?: "GO" | "AVALIAR" | "NO-GO") {
   if (v === "GO") return { label: "RECOMENDADO ENTRAR", variant: "positive" as const };
   if (v === "AVALIAR") return { label: "AVALIAR COM CUIDADO", variant: "warning" as const };
   return { label: "EVITAR / ALTO RISCO", variant: "critical" as const };
+}
+
+const RISK_BADGE_META: Record<
+  AuditFinding["risk_level"],
+  { label: string; variant: "positive" | "warning" | "neutral" }
+> = {
+  ok: { label: "Localizado", variant: "positive" },
+  attention: { label: "Atenção", variant: "warning" },
+  unknown: { label: "Não citado", variant: "neutral" },
+};
+
+function EditalAuditCard({ numeroControle }: { numeroControle: string }) {
+  const [audit, setAudit] = useState<EditalAuditResult | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
+  const requestSeqRef = useRef(0);
+  const lastRefreshRef = useRef(false);
+
+  useEffect(() => {
+    requestSeqRef.current += 1;
+    lastRefreshRef.current = false;
+    setAudit(null);
+    setLoading(false);
+    setErrorMsg(null);
+    setExpandedKeys({});
+  }, [numeroControle]);
+
+  async function runAudit(refresh = false) {
+    const seq = ++requestSeqRef.current;
+    lastRefreshRef.current = refresh;
+    setLoading(true);
+    setErrorMsg(null);
+
+    try {
+      const res = await b2gApi.tenderAudit(numeroControle, refresh);
+      if (seq !== requestSeqRef.current) return;
+      setAudit(res);
+      setExpandedKeys({});
+    } catch (err) {
+      if (seq !== requestSeqRef.current) return;
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : "Falha ao consultar ou ler o documento do edital no PNCP.";
+      setErrorMsg(msg);
+    } finally {
+      if (seq === requestSeqRef.current) {
+        setLoading(false);
+      }
+    }
+  }
+
+  function toggleSnippet(key: string) {
+    setExpandedKeys((prev) => ({ ...prev, [key]: !prev[key] }));
+  }
+
+  const safeSourceUrl =
+    audit?.source_url && /^https?:\/\//i.test(audit.source_url.trim())
+      ? audit.source_url.trim()
+      : "";
+
+  return (
+    <Card>
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 border-b border-border-default pb-3">
+        <CardTitle className="flex items-center gap-2 text-[14px]">
+          <FileSearch size={15} strokeWidth={1.5} className="text-action" />
+          Leitura Auditável do Edital (6 Trava-Negócios)
+        </CardTitle>
+
+        {audit ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {audit.source_doc_type ? (
+              <Badge variant="neutral">{audit.source_doc_type}</Badge>
+            ) : null}
+            <span className="font-mono-num text-[11px] text-text-secondary">
+              {formatInteger(audit.total_pages)}{" "}
+              {audit.total_pages === 1 ? "página" : "páginas"}
+            </span>
+            <span className="text-text-muted">·</span>
+            <span className="font-mono-num text-[11px] font-medium text-text-primary">
+              {audit.found_count}/6 localizados
+            </span>
+            {audit.cached ? <Badge variant="neutral">Cache</Badge> : null}
+            {safeSourceUrl ? (
+              <a
+                href={safeSourceUrl}
+                target="_blank"
+                rel="noreferrer"
+                title={audit.source_doc_title || "Abrir documento original no PNCP"}
+              >
+                <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px]">
+                  Abrir documento
+                  <ExternalLink size={12} strokeWidth={1.5} />
+                </Button>
+              </a>
+            ) : null}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={loading}
+              onClick={() => void runAudit(true)}
+            >
+              {loading ? (
+                <Loader2 size={13} strokeWidth={1.5} className="animate-spin" />
+              ) : (
+                <RefreshCw size={13} strokeWidth={1.5} />
+              )}
+              {loading ? "Lendo PDF no PNCP..." : "Reprocessar"}
+            </Button>
+          </div>
+        ) : null}
+      </CardHeader>
+
+      <CardContent className="pt-4">
+        {loading ? (
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2 text-[12px] text-text-secondary">
+              <span className="inline-flex items-center gap-2">
+                <Loader2 size={14} strokeWidth={1.5} className="animate-spin text-action" />
+                Lendo PDF no PNCP...
+              </span>
+              <span className="font-mono-num text-[11px] text-text-muted">
+                Buscando cláusulas críticas com citação de página
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+              {Array.from({ length: 6 }).map((_, idx) => (
+                <Skeleton key={idx} className="h-24 w-full" />
+              ))}
+            </div>
+          </div>
+        ) : errorMsg ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-critical/30 bg-critical/10 px-3.5 py-3">
+            <div className="flex items-start gap-2.5 text-[12px] text-critical">
+              <AlertTriangle size={15} strokeWidth={1.5} className="mt-0.5 shrink-0" />
+              <div>
+                <div className="font-medium">
+                  Não foi possível concluir a leitura auditável do edital.
+                </div>
+                <div className="mt-0.5 text-text-secondary">{errorMsg}</div>
+              </div>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void runAudit(lastRefreshRef.current)}
+            >
+              <RefreshCw size={13} strokeWidth={1.5} />
+              Tentar novamente
+            </Button>
+          </div>
+        ) : !audit ? (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="max-w-3xl text-[12px] leading-relaxed text-text-secondary">
+              Verificação sob demanda dos 6 pontos que costumam inviabilizar a entrega:{" "}
+              <span className="text-text-primary">
+                prazo de entrega, local/frete, amostra, atestado técnico, prazo de
+                pagamento e garantia/validade — com página exata
+              </span>
+              .
+            </p>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              onClick={() => void runAudit(false)}
+            >
+              <FileSearch size={14} strokeWidth={1.5} />
+              Auditar PDF do Edital
+            </Button>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-3">
+            {!audit.has_tr_content && audit.notice ? (
+              <div className="flex items-start gap-2.5 rounded-md border border-warning/30 bg-warning/10 px-3 py-2.5 text-[12px] text-warning">
+                <AlertTriangle size={15} strokeWidth={1.5} className="mt-0.5 shrink-0" />
+                <span className="leading-relaxed">{audit.notice}</span>
+              </div>
+            ) : null}
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+              {audit.findings.map((finding) => {
+                const statusMeta =
+                  RISK_BADGE_META[finding.risk_level] ?? RISK_BADGE_META.unknown;
+                const expanded = Boolean(expandedKeys[finding.key]);
+                const hasSnippet = Boolean(finding.snippet && finding.snippet.trim());
+
+                return (
+                  <div
+                    key={finding.key}
+                    className="flex flex-col justify-between gap-2 rounded-md border border-border-default bg-canvas p-3"
+                  >
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="text-[13px] font-medium leading-snug text-text-primary">
+                          {finding.label}
+                        </span>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {finding.page ? (
+                            <Badge variant="neutral" className="font-mono-num">
+                              p. {finding.page}
+                            </Badge>
+                          ) : null}
+                          <Badge variant={statusMeta.variant}>{statusMeta.label}</Badge>
+                        </div>
+                      </div>
+
+                      {finding.highlight ? (
+                        <p className="text-[12px] leading-relaxed text-text-secondary">
+                          {finding.highlight}
+                        </p>
+                      ) : null}
+                    </div>
+
+                    {hasSnippet ? (
+                      <div className="pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => toggleSnippet(finding.key)}
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-action hover:underline cursor-pointer"
+                        >
+                          {expanded ? (
+                            <>
+                              Ocultar trecho
+                              <ChevronUp size={13} strokeWidth={1.5} />
+                            </>
+                          ) : (
+                            <>
+                              Ver trecho literal
+                              <ChevronDown size={13} strokeWidth={1.5} />
+                            </>
+                          )}
+                        </button>
+                        {expanded ? (
+                          <blockquote className="mt-2 max-h-44 overflow-auto rounded-r border-l-2 border-border-strong bg-surface px-2.5 py-2 font-mono text-[11px] leading-relaxed text-text-secondary whitespace-pre-wrap break-words">
+                            {finding.snippet}
+                          </blockquote>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
 }
 
 export function TenderAnalyzer() {
@@ -463,8 +725,11 @@ export function TenderAnalyzer() {
 
       {/* ETAPA 1: Escopo & Itens */}
       {step === 1 ? (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <Card className="lg:col-span-5">
+        <div className="flex flex-col gap-4">
+          <EditalAuditCard key={tenderId} numeroControle={tender.numero_controle_pncp} />
+
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            <Card className="lg:col-span-5">
             <CardHeader className="border-b border-border-default pb-3">
               <CardTitle className="flex items-center gap-2 text-[14px]">
                 <FileText size={15} strokeWidth={1.5} className="text-action" />
@@ -596,6 +861,7 @@ export function TenderAnalyzer() {
               </div>
             )}
           </Card>
+          </div>
         </div>
       ) : null}
 

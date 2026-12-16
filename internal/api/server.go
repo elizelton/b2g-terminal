@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/elizelton/b2g-terminal/internal/auth"
+	"github.com/elizelton/b2g-terminal/internal/pncp"
 	"github.com/elizelton/b2g-terminal/internal/storage"
 )
 
@@ -20,6 +21,7 @@ type Server struct {
 	ch         *storage.ClickHouseStore
 	pg         *storage.PostgresStore
 	auth       *auth.Service
+	pncpClient *pncp.Client
 	webDistDir string
 	mux        *http.ServeMux
 	handler    http.Handler
@@ -39,6 +41,13 @@ func WithAuth(svc *auth.Service) Option {
 func WithWebDistDir(dir string) Option {
 	return func(s *Server) {
 		s.webDistDir = strings.TrimSpace(dir)
+	}
+}
+
+// WithPNCPClient injeta um cliente PNCP customizado (ex.: stub HTTP em testes).
+func WithPNCPClient(c *pncp.Client) Option {
+	return func(s *Server) {
+		s.pncpClient = c
 	}
 }
 
@@ -88,6 +97,7 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /api/v1/tenders/{numero_controle}/items", s.protect(http.HandlerFunc(s.handleTenderItems), allRoles...))
 	s.mux.Handle("GET /api/v1/tenders/dossier", s.protect(http.HandlerFunc(s.handleTenderDossier), allRoles...))
 	s.mux.Handle("GET /api/v1/tenders/{numero_controle}/dossier", s.protect(http.HandlerFunc(s.handleTenderDossier), allRoles...))
+	s.mux.Handle("GET /api/v1/tenders/audit", s.protect(http.HandlerFunc(s.handleTenderAudit), allRoles...))
 	s.mux.Handle("POST /api/v1/tenders/compare", s.protect(http.HandlerFunc(s.handleCompareTenders), allRoles...))
 	s.mux.Handle("GET /api/v1/prices/curve", s.protect(http.HandlerFunc(s.handlePriceCurve), allRoles...))
 	s.mux.Handle("GET /api/v1/competitors/{cnpj}", s.protect(http.HandlerFunc(s.handleCompetitor), allRoles...))
