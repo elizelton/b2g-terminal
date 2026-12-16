@@ -17,6 +17,8 @@ import {
   ArrowUpDown,
   Bookmark,
   CalendarClock,
+  CheckCircle2,
+  Circle,
   Clock,
   FileText,
   Landmark,
@@ -28,6 +30,7 @@ import {
   SlidersHorizontal,
   Tag,
   TrendingUp,
+  X,
 } from "lucide-react";
 import { useAuth } from "@/components/providers/auth-provider";
 import { useWorkspace } from "@/components/providers/workspace-provider";
@@ -115,6 +118,7 @@ export function RegionalRadar() {
   ]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [inspectedTender, setInspectedTender] = useState<RegionalTenderRow | null>(null);
+  const [hideChecklist, setHideChecklist] = useState(false);
 
   const updateParams = useCallback(
     (patch: Record<string, string>) => {
@@ -371,8 +375,79 @@ export function RegionalRadar() {
   const expiringList = preEditalQuery.data?.contracts ?? [];
   const ceisOrphansCount = expiringList.filter((c) => c.contrato_orfao_ceis).length;
 
+  const onboardingSteps = useMemo(() => {
+    const decisionsList = decisionsQuery.data?.decisions ?? [];
+    const hasConfigured = !workspace.is_default;
+    const hasAnalyzed = decisionsList.length > 0;
+    const hasProposal = decisionsList.some(
+      (d) => d.status === "bidding" || d.status === "won",
+    );
+    return [
+      {
+        id: "workspace",
+        label: "Definir sua região e nichos de atuação",
+        done: hasConfigured,
+        href: "/settings/",
+      },
+      {
+        id: "analyze",
+        label: "Avaliar uma oportunidade na Análise Guiada",
+        done: hasAnalyzed,
+        href: "/analyze/",
+      },
+      {
+        id: "pipeline",
+        label: "Mover 1 edital para Em Proposta no Funil",
+        done: hasProposal,
+        href: "/pipeline/",
+      },
+    ];
+  }, [workspace.is_default, decisionsQuery.data]);
+
+  const completedOnboarding = onboardingSteps.filter((s) => s.done).length;
+  const showOnboarding = !hideChecklist && completedOnboarding < onboardingSteps.length;
+
   return (
     <div className="flex flex-col gap-4">
+      {/* Checklist Discreto de Primeiros Passos (some ao completar 3/3) */}
+      {showOnboarding ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-default bg-surface px-4 py-2.5">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="font-mono-num text-[11px] font-medium uppercase tracking-wider text-action">
+              Primeiros Passos ({completedOnboarding}/3)
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {onboardingSteps.map((st) => (
+                <Link
+                  key={st.id}
+                  href={st.href}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded border px-2 py-1 text-[11px] transition-colors",
+                    st.done
+                      ? "border-positive/30 bg-positive/10 text-positive line-through"
+                      : "border-border-default bg-canvas text-text-secondary hover:border-action hover:text-text-primary",
+                  )}
+                >
+                  {st.done ? (
+                    <CheckCircle2 size={12} strokeWidth={1.75} />
+                  ) : (
+                    <Circle size={12} strokeWidth={1.5} />
+                  )}
+                  <span>{st.label}</span>
+                </Link>
+              ))}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setHideChecklist(true)}
+            aria-label="Ocultar primeiros passos"
+            className="rounded p-1 text-text-muted hover:bg-elevated hover:text-text-primary cursor-pointer"
+          >
+            <X size={13} strokeWidth={1.5} />
+          </button>
+        </div>
+      ) : null}
       {/* Header + Abas Operacionais (1 Tela = 1 Pergunta) */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
