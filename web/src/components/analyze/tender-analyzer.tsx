@@ -1,0 +1,1035 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpRight,
+  Bookmark,
+  Building2,
+  Calculator,
+  Check,
+  CheckCircle2,
+  ExternalLink,
+  FileText,
+  Landmark,
+  Lock,
+  Package,
+  Save,
+  Scale,
+  ShieldCheck,
+  Trophy,
+  Users,
+  XCircle,
+} from "lucide-react";
+import { useAuth } from "@/components/providers/auth-provider";
+import { useWorkspace } from "@/components/providers/workspace-provider";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { b2gApi, type DecisionStatus } from "@/lib/api";
+import {
+  formatBRL,
+  formatCNPJ,
+  formatCompactBRL,
+  formatDateBR,
+  formatInteger,
+  formatPercent,
+} from "@/lib/format";
+import { cn } from "@/lib/utils";
+
+type StepId = 1 | 2 | 3 | 4;
+
+const STEPS: { id: StepId; label: string; question: string }[] = [
+  { id: 1, label: "Escopo & Itens", question: "O que o órgão quer comprar?" },
+  { id: 2, label: "Pagamento", question: "Esse órgão paga em dia?" },
+  { id: 3, label: "Viabilidade", question: "A conta fecha e quem disputa?" },
+  { id: 4, label: "Decisão", question: "Qual é o veredito da equipe?" },
+];
+
+function buildPNCPUrl(numeroControle: string): string | null {
+  const m = /^(\d{14})-\d+-0*(\d+)\/(\d{4})$/.exec(numeroControle.trim());
+  if (!m) return null;
+  const [, cnpj, seq, ano] = m;
+  return `https://pncp.gov.br/app/editais/${cnpj}/${ano}/${seq}`;
+}
+
+function translatePaymentHealth(score?: number, capag?: string) {
+  if (score === undefined) {
+    return {
+      title: "Sem histórico fiscal calculado",
+      variant: "neutral" as const,
+      summary:
+        "Ainda não há indicadores fiscais do Tesouro Nacional (SICONFI) processados para este município. Recomendamos checar o prazo médio de pagamento antes de comprometer capital.",
+    };
+  }
+  if (score >= 70) {
+    return {
+      title: "Bom pagador",
+      variant: "positive" as const,
+      summary: `Município com boa saúde financeira (nota ${score.toFixed(0)}/100${capag ? `, classificação ${capag}` : ""}). Histórico indica caixa suficiente para honrar fornecedores em dia.`,
+    };
+  }
+  if (score >= 50) {
+    return {
+      title: "Atenção ao prazo de pagamento",
+      variant: "warning" as const,
+      summary: `Saúde fiscal moderada (nota ${score.toFixed(0)}/100${capag ? `, classificação ${capag}` : ""}). O órgão costuma pagar, mas vale prever capital de giro para eventuais atrasos.`,
+    };
+  }
+  return {
+    title: "Risco alto de atraso",
+    variant: "critical" as const,
+    summary: `Indicadores fiscais pressionados (nota ${score.toFixed(0)}/100${capag ? `, classificação ${capag}` : ""}). Só vale participar se a margem compensar o risco de recebimento lento.`,
+  };
+}
+
+function translateVerdict(v?: "GO" | "AVALIAR" | "NO-GO") {
+  if (v === "GO") return { label: "RECOMENDADO ENTRAR", variant: "positive" as const };
+  if (v === "AVALIAR") return { label: "AVALIAR COM CUIDADO", variant: "warning" as const };
+  return { label: "EVITAR / ALTO RISCO", variant: "critical" as const };
+}
+
+export function TenderAnalyzer() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const queryClient = useQueryClient();
+  const { user, hasRole } = useAuth();
+  const { workspace } = useWorkspace();
+  const canEdit = hasRole("analyst", "admin");
+
+  const tenderId = (searchParams.get("id") || "").trim();
+  const [step, setStep] = useState<StepId>(1);
+  const [itemSearch, setItemSearch] = useState("");
+
+  // Simulador embutido (Etapa 3)
+  const [costPct, setCostPct] = useState<number>(74);
+  const [marginPct, setMarginPct] = useState<number>(18);
+  const [customCostText, setCustomCostText] = useState<string>("");
+
+  // Decisão Final (Etapa 4)
+  const [statusDraft, setStatusDraft] = useState<DecisionStatus>("watching");
+  const [targetBidText, setTargetBidText] = useState<string>("");
+  const [notesDraft, setNotesDraft] = useState<string>("");
+  const [savedNotice, setSavedNotice] = useState<string>("");
+
+  const dossierQuery = useQuery({
+    queryKey: ["tender-dossier", tenderId],
+    queryFn: () => b2gApi.tenderDossier(tenderId),
+    enabled: Boolean(tenderId),
+    retry: false,
+  });
+
+  const fallbackListQuery = useQuery({
+    queryKey: ["analyze-picker", workspace.uf, workspace.ibge_codes.join(",")],
+    queryFn: () =>
+      b2gApi.regionTenders({
+        uf: workspace.uf,
+        ibges: workspace.ibge_codes,
+        limit: 12,
+      }),
+    enabled: !tenderId,
+  });
+
+  const decisionsQuery = useQuery({
+    queryKey: ["tenant-decisions", user?.tenant_id ?? ""],
+    queryFn: () => b2gApi.listDecisions(user!.tenant_id),
+    enabled: Boolean(user?.tenant_id),
+  });
+
+  const existingDecision = useMemo(
+    () =>
+      (decisionsQuery.data?.decisions ?? []).find(
+        (d) => d.numero_controle_pncp === tenderId,
+      ),
+    [decisionsQuery.data, tenderId],
+  );
+
+  useEffect(() => {
+    setStep(1);
+    setItemSearch("");
+    setCustomCostText("");
+    setSavedNotice("");
+  }, [tenderId]);
+
+  useEffect(() => {
+    if (existingDecision) {
+      setStatusDraft(existingDecision.status);
+      setTargetBidText(
+        existingDecision.target_bid_value > 0
+          ? String(existingDecision.target_bid_value)
+          : "",
+      );
+      setNotesDraft(existingDecision.notes ?? "");
+    } else {
+      setStatusDraft("watching");
+      setTargetBidText("");
+      setNotesDraft("");
+    }
+  }, [existingDecision, tenderId]);
+
+  const saveDecisionMutation = useMutation({
+    mutationFn: (overrideStatus?: DecisionStatus) => {
+      const tenantId = user?.tenant_id ?? "";
+      const st = overrideStatus ?? statusDraft;
+      const val = Number(targetBidText.replace(",", ".")) || 0;
+      return b2gApi.putDecision(tenantId, {
+        numero_controle_pncp: tenderId,
+        status: st,
+        target_bid_value: val,
+        notes: notesDraft.trim(),
+      });
+    },
+    onSuccess: (saved) => {
+      setStatusDraft(saved.status);
+      setSavedNotice("Decisão registrada na esteira da equipe.");
+      if (user?.tenant_id) {
+        void queryClient.invalidateQueries({
+          queryKey: ["tenant-decisions", user.tenant_id],
+        });
+      }
+    },
+  });
+
+  // Se aberto sem ?id=, exibe seletor rápido de editais da região
+  if (!tenderId) {
+    const candidates = fallbackListQuery.data?.tenders ?? [];
+    return (
+      <div className="flex flex-col gap-4">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h1 className="text-lg font-semibold tracking-[-0.02em] text-text-primary">
+              Análise Guiada de Licitação
+            </h1>
+            <p className="text-[12px] text-text-secondary">
+              Escolha um edital de {workspace.region_name} para percorrer as 4 etapas de decisão.
+            </p>
+          </div>
+          <Link href="/">
+            <Button variant="outline" size="sm">
+              <ArrowLeft size={13} strokeWidth={1.5} />
+              Voltar para Oportunidades
+            </Button>
+          </Link>
+        </div>
+
+        <Card>
+          <CardHeader className="border-b border-border-default pb-3">
+            <CardTitle className="text-[14px]">
+              Principais oportunidades em {workspace.region_name}
+            </CardTitle>
+          </CardHeader>
+          {fallbackListQuery.isLoading ? (
+            <CardContent className="flex flex-col gap-2 pt-4">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <Skeleton key={i} className="h-11 w-full" />
+              ))}
+            </CardContent>
+          ) : (
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Órgão / Município</TableHead>
+                    <TableHead>Objeto</TableHead>
+                    <TableHead className="text-right">Valor Estimado</TableHead>
+                    <TableHead className="text-right">Ação</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {candidates.map((row) => (
+                    <TableRow
+                      key={row.numero_controle_pncp}
+                      onClick={() =>
+                        router.push(
+                          `/analyze/?id=${encodeURIComponent(row.numero_controle_pncp)}`,
+                        )
+                      }
+                      className="cursor-pointer hover:bg-elevated/60"
+                    >
+                      <TableCell>
+                        <div className="font-medium text-text-primary">
+                          {row.orgao_razao_social}
+                        </div>
+                        <div className="font-mono-num text-[11px] text-text-muted">
+                          {row.municipio_nome} · {row.uf}
+                        </div>
+                      </TableCell>
+                      <TableCell className="max-w-[440px]">
+                        <div className="truncate text-text-primary">{row.objeto_compra}</div>
+                        {row.nicho_label ? (
+                          <Badge variant="action" className="mt-1 px-1.5 py-0 text-[10px]">
+                            {row.nicho_label.split(",")[0]}
+                          </Badge>
+                        ) : null}
+                      </TableCell>
+                      <TableCell className="text-right font-mono-num font-medium">
+                        {formatCompactBRL(row.valor_total_estimado)}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <span className="inline-flex items-center gap-1 text-[12px] font-medium text-action">
+                          Analisar <ArrowRight size={13} strokeWidth={1.5} />
+                        </span>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </Card>
+      </div>
+    );
+  }
+
+  if (dossierQuery.isLoading) {
+    return (
+      <div className="flex flex-col gap-4">
+        <Skeleton className="h-14 w-full" />
+        <Skeleton className="h-12 w-full" />
+        <Skeleton className="h-80 w-full" />
+      </div>
+    );
+  }
+
+  if (dossierQuery.isError || !dossierQuery.data) {
+    return (
+      <Card>
+        <CardContent className="flex flex-col items-start gap-3 py-10">
+          <div className="flex items-center gap-2 text-[13px] text-critical">
+            <AlertTriangle size={15} strokeWidth={1.5} />
+            <span>Não foi possível carregar o dossiê deste edital ({tenderId}).</span>
+          </div>
+          <Link href="/">
+            <Button variant="outline" size="sm">
+              <ArrowLeft size={13} strokeWidth={1.5} />
+              Voltar para Oportunidades
+            </Button>
+          </Link>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  const dossier = dossierQuery.data;
+  const { tender, items, fiscal_score: fiscal, organ_history: hist, decision } = dossier;
+  const pncpUrl = buildPNCPUrl(tender.numero_controle_pncp);
+  const paymentHealth = translatePaymentHealth(fiscal?.score, fiscal?.capag_nota);
+  const verdictMeta = translateVerdict(decision.verdict);
+
+  // Filtro local de itens (Etapa 1)
+  const filteredItems = itemSearch.trim()
+    ? items.filter((it) =>
+        `${it.descricao} ${it.codigo_catmat}`
+          .toLowerCase()
+          .includes(itemSearch.trim().toLowerCase()),
+      )
+    : items;
+
+  // Cálculos do Simulador Embutido (Etapa 3)
+  const estimatedTotal = tender.valor_total_estimado > 0 ? tender.valor_total_estimado : 0;
+  const parsedCustomCost = Number(customCostText.replace(",", "."));
+  const simulatedCost =
+    customCostText.trim() !== "" && !Number.isNaN(parsedCustomCost) && parsedCustomCost > 0
+      ? parsedCustomCost
+      : estimatedTotal * (costPct / 100);
+  const simulatedBid = simulatedCost * (1 + marginPct / 100);
+  const simulatedProfit = simulatedBid - simulatedCost;
+  const simulatedDiscountPct =
+    estimatedTotal > 0 ? ((estimatedTotal - simulatedBid) / estimatedTotal) * 100 : 0;
+  const organAvgDiscount = Number(hist.amostras_desconto) > 0 ? hist.desconto_medio_pct : null;
+
+  const viabilityStatus =
+    estimatedTotal <= 0
+      ? { label: "Sem valor estimado de referência", variant: "neutral" as const }
+      : simulatedBid > estimatedTotal
+        ? { label: "Acima do teto estimado (risco de desclassificação)", variant: "critical" as const }
+        : organAvgDiscount !== null && simulatedDiscountPct >= organAvgDiscount
+          ? { label: "Competitivo frente ao histórico do órgão", variant: "positive" as const }
+          : organAvgDiscount !== null && simulatedDiscountPct >= organAvgDiscount * 0.65
+            ? { label: "Na faixa competitiva — margem viável", variant: "action" as const }
+            : { label: "Dentro do teto — validar concorrência no pregão", variant: "warning" as const };
+
+  return (
+    <div className="flex flex-col gap-4">
+      {/* Cabeçalho Fixo do Edital */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex items-start gap-2.5">
+          <Link href="/" className="mt-0.5">
+            <Button variant="outline" size="icon" title="Voltar para Oportunidades">
+              <ArrowLeft size={14} strokeWidth={1.5} />
+            </Button>
+          </Link>
+          <div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge variant={verdictMeta.variant}>{verdictMeta.label}</Badge>
+              {tender.nicho_label ? (
+                <Badge variant="action">{tender.nicho_label.split(",")[0]}</Badge>
+              ) : null}
+              <Badge variant="neutral">{tender.modalidade_nome || "Edital"}</Badge>
+              <span className="font-mono-num text-[11px] text-text-muted">
+                {formatBRL(tender.valor_total_estimado)}
+              </span>
+            </div>
+            <h1 className="mt-1 text-lg font-semibold leading-snug tracking-[-0.02em] text-text-primary">
+              {tender.orgao_razao_social}
+            </h1>
+            <p className="font-mono-num text-[11px] text-text-muted">
+              {tender.municipio_nome} ({tender.uf}) · Publicado em{" "}
+              {formatDateBR(tender.data_publicacao)} · {tender.numero_controle_pncp}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {pncpUrl ? (
+            <a href={pncpUrl} target="_blank" rel="noreferrer">
+              <Button variant="outline" size="sm">
+                Portal PNCP
+                <ExternalLink size={12} strokeWidth={1.5} />
+              </Button>
+            </a>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Stepper Visual 1/4 -> 4/4 */}
+      <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        {STEPS.map((s) => {
+          const active = step === s.id;
+          const completed = step > s.id;
+          return (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => setStep(s.id)}
+              className={cn(
+                "flex items-start gap-2.5 rounded-md border p-3 text-left transition-colors cursor-pointer",
+                active
+                  ? "border-action bg-action/10"
+                  : completed
+                    ? "border-positive/40 bg-surface"
+                    : "border-border-default bg-surface hover:border-border-strong",
+              )}
+            >
+              <span
+                className={cn(
+                  "mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono-num text-[11px] font-semibold",
+                  active
+                    ? "bg-action text-canvas"
+                    : completed
+                      ? "bg-positive/20 text-positive"
+                      : "bg-elevated text-text-muted",
+                )}
+              >
+                {completed ? <Check size={12} strokeWidth={2.5} /> : s.id}
+              </span>
+              <div className="min-w-0">
+                <div className="text-[12px] font-semibold text-text-primary">
+                  {s.id}. {s.label}
+                </div>
+                <div className="truncate text-[11px] text-text-muted">{s.question}</div>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* ETAPA 1: Escopo & Itens */}
+      {step === 1 ? (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <Card className="lg:col-span-5">
+            <CardHeader className="border-b border-border-default pb-3">
+              <CardTitle className="flex items-center gap-2 text-[14px]">
+                <FileText size={15} strokeWidth={1.5} className="text-action" />
+                O que o órgão quer comprar
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-4 pt-4">
+              <p className="text-[13px] leading-relaxed text-text-primary">
+                {tender.objeto_compra}
+              </p>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="rounded-md border border-border-default bg-canvas p-3">
+                  <span className="text-[10px] uppercase tracking-wider text-text-muted">
+                    Valor Estimado
+                  </span>
+                  <div className="mt-1 font-mono-num text-base font-semibold text-text-primary">
+                    {formatBRL(tender.valor_total_estimado)}
+                  </div>
+                </div>
+                <div className="rounded-md border border-border-default bg-canvas p-3">
+                  <span className="text-[10px] uppercase tracking-wider text-text-muted">
+                    Itens Detalhados
+                  </span>
+                  <div className="mt-1 font-mono-num text-base font-semibold text-text-primary">
+                    {formatInteger(items.length)}
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-md border border-border-default bg-canvas p-3 text-[12px] text-text-secondary">
+                <strong className="text-text-primary">Pergunta desta etapa:</strong> sua empresa
+                consegue entregar esse escopo no município de{" "}
+                <span className="text-text-primary">
+                  {tender.municipio_nome} ({tender.uf})
+                </span>
+                ? Se sim, avance para checar se o órgão paga em dia.
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card className="lg:col-span-7">
+            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 border-b border-border-default pb-3">
+              <CardTitle className="flex items-center gap-2 text-[14px]">
+                <Package size={15} strokeWidth={1.5} className="text-action" />
+                Itens Oficiais do Edital ({items.length})
+              </CardTitle>
+              {items.length > 5 ? (
+                <Input
+                  value={itemSearch}
+                  onChange={(e) => setItemSearch(e.target.value)}
+                  placeholder="Filtrar itens..."
+                  className="h-7 w-48 text-[12px]"
+                />
+              ) : null}
+            </CardHeader>
+            {items.length === 0 ? (
+              <CardContent className="py-8 text-[12px] text-text-secondary">
+                Os itens detalhados deste edital ainda não foram baixados do PNCP. Você pode
+                continuar a análise usando o valor global estimado ou consultar o edital completo no
+                Portal PNCP.
+              </CardContent>
+            ) : (
+              <div className="max-h-[420px] overflow-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="w-12">#</TableHead>
+                      <TableHead>Descrição</TableHead>
+                      <TableHead className="text-right">Qtd.</TableHead>
+                      <TableHead className="text-right">Unit. Est.</TableHead>
+                      <TableHead className="text-right">Total</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {filteredItems.map((it) => (
+                      <TableRow key={it.item_key}>
+                        <TableCell className="font-mono-num text-text-muted">
+                          {it.numero_item}
+                        </TableCell>
+                        <TableCell className="max-w-[340px]">
+                          <div className="line-clamp-2 text-[12px] text-text-primary">
+                            {it.descricao}
+                          </div>
+                          {it.codigo_catmat ? (
+                            <Link
+                              href={`/prices/?catmat=${encodeURIComponent(it.codigo_catmat)}&uf=${encodeURIComponent(tender.uf)}`}
+                              className="mt-1 inline-flex items-center gap-1 font-mono-num text-[10px] text-action hover:underline"
+                            >
+                              CATMAT {it.codigo_catmat} · Ver curva <ArrowUpRight size={10} />
+                            </Link>
+                          ) : null}
+                        </TableCell>
+                        <TableCell className="text-right font-mono-num text-[12px] text-text-secondary">
+                          {formatInteger(it.quantidade)} {it.unidade_medida}
+                        </TableCell>
+                        <TableCell className="text-right font-mono-num text-[12px]">
+                          {formatBRL(it.valor_unitario_estimado)}
+                        </TableCell>
+                        <TableCell className="text-right font-mono-num text-[12px] font-medium">
+                          {formatCompactBRL(it.valor_total_estimado)}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            )}
+          </Card>
+        </div>
+      ) : null}
+
+      {/* ETAPA 2: Capacidade de Pagamento */}
+      {step === 2 ? (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <Card className="lg:col-span-7">
+            <CardHeader className="border-b border-border-default pb-3">
+              <CardTitle className="flex items-center gap-2 text-[14px]">
+                <ShieldCheck size={15} strokeWidth={1.5} className="text-action" />
+                Esse órgão paga em dia?
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-4 pt-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-default bg-canvas p-4">
+                <div>
+                  <Badge variant={paymentHealth.variant}>{paymentHealth.title}</Badge>
+                  <p className="mt-2 max-w-xl text-[13px] leading-relaxed text-text-secondary">
+                    {paymentHealth.summary}
+                  </p>
+                </div>
+                {fiscal ? (
+                  <div className="text-right">
+                    <span className="text-[10px] uppercase tracking-wider text-text-muted">
+                      Índice de Liquidez
+                    </span>
+                    <div className="font-mono-num text-3xl font-semibold text-text-primary">
+                      {fiscal.score.toFixed(0)}
+                      <span className="text-sm text-text-muted">/100</span>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+
+              {fiscal ? (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="rounded-md border border-border-default bg-canvas p-3">
+                    <span className="text-[11px] text-text-muted">
+                      Nota do Tesouro (CAPAG)
+                    </span>
+                    <div className="mt-1 font-mono-num text-lg font-semibold text-text-primary">
+                      {fiscal.capag_nota || "—"}
+                    </div>
+                    <p className="mt-1 text-[11px] text-text-muted">
+                      A/B indica boa capacidade de pagamento oficial.
+                    </p>
+                  </div>
+                  <div className="rounded-md border border-border-default bg-canvas p-3">
+                    <span className="text-[11px] text-text-muted">
+                      Contas a Pagar vs. Receita
+                    </span>
+                    <div className="mt-1 font-mono-num text-lg font-semibold text-text-primary">
+                      {fiscal.rap_sobre_rcl_pct !== undefined
+                        ? formatPercent(fiscal.rap_sobre_rcl_pct)
+                        : "—"}
+                    </div>
+                    <p className="mt-1 text-[11px] text-text-muted">
+                      Quanto menor, menor o acúmulo de contas atrasadas.
+                    </p>
+                  </div>
+                  <div className="rounded-md border border-border-default bg-canvas p-3">
+                    <span className="text-[11px] text-text-muted">Folga em Caixa</span>
+                    <div className="mt-1 font-mono-num text-lg font-semibold text-text-primary">
+                      {fiscal.cobertura_caixa !== undefined
+                        ? `${fiscal.cobertura_caixa.toFixed(2)}x`
+                        : "—"}
+                    </div>
+                    <p className="mt-1 text-[11px] text-text-muted">
+                      Acima de 1,0x significa caixa cobre obrigações imediatas.
+                    </p>
+                  </div>
+                </div>
+              ) : null}
+            </CardContent>
+          </Card>
+
+          <Card className="lg:col-span-5">
+            <CardHeader className="border-b border-border-default pb-3">
+              <CardTitle className="flex items-center gap-2 text-[14px]">
+                <Landmark size={15} strokeWidth={1.5} className="text-action" />
+                Perfil do Comprador
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-3 pt-4 text-[13px]">
+              <div className="flex justify-between border-b border-border-default/60 pb-2">
+                <span className="text-text-muted">Órgão</span>
+                <span className="text-right font-medium text-text-primary">
+                  {tender.orgao_razao_social}
+                </span>
+              </div>
+              <div className="flex justify-between border-b border-border-default/60 pb-2">
+                <span className="text-text-muted">CNPJ</span>
+                <span className="font-mono-num text-text-primary">
+                  {formatCNPJ(tender.orgao_cnpj)}
+                </span>
+              </div>
+              <div className="flex justify-between border-b border-border-default/60 pb-2">
+                <span className="text-text-muted">Editais recentes capturados</span>
+                <span className="font-mono-num font-medium text-text-primary">
+                  {formatInteger(Number(hist.total_editais))}
+                </span>
+              </div>
+              <div className="flex justify-between pb-1">
+                <span className="text-text-muted">Volume total comprado</span>
+                <span className="font-mono-num font-medium text-text-primary">
+                  {formatCompactBRL(hist.volume_estimado_total)}
+                </span>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      ) : null}
+
+      {/* ETAPA 3: Viabilidade & Concorrência (Simulador Embutido) */}
+      {step === 3 ? (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <Card className="lg:col-span-7">
+            <CardHeader className="border-b border-border-default pb-3">
+              <CardTitle className="flex items-center gap-2 text-[14px]">
+                <Calculator size={15} strokeWidth={1.5} className="text-action" />
+                Simulador de Viabilidade (sem sair do edital)
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-4 pt-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-text-muted">
+                    Seu Custo Total Estimado (R$)
+                  </label>
+                  <Input
+                    value={customCostText}
+                    onChange={(e) => setCustomCostText(e.target.value)}
+                    placeholder={simulatedCost.toFixed(2)}
+                    className="font-mono-num"
+                  />
+                  <div className="mt-1.5 flex items-center gap-1">
+                    {[65, 72, 78, 84].map((pct) => (
+                      <button
+                        key={pct}
+                        type="button"
+                        onClick={() => {
+                          setCostPct(pct);
+                          setCustomCostText("");
+                        }}
+                        className={cn(
+                          "h-6 rounded border px-2 font-mono-num text-[10px] cursor-pointer",
+                          customCostText === "" && costPct === pct
+                            ? "border-action bg-action/12 text-action"
+                            : "border-border-default bg-canvas text-text-muted hover:text-text-primary",
+                        )}
+                      >
+                        {pct}% do edital
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-text-muted">
+                    Margem Líquida Desejada (%)
+                  </label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={marginPct}
+                    onChange={(e) => setMarginPct(Number(e.target.value) || 0)}
+                    className="font-mono-num"
+                  />
+                  <div className="mt-1.5 flex items-center gap-1">
+                    {[10, 15, 20, 30].map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setMarginPct(m)}
+                        className={cn(
+                          "h-6 rounded border px-2 font-mono-num text-[10px] cursor-pointer",
+                          marginPct === m
+                            ? "border-positive bg-positive/12 text-positive"
+                            : "border-border-default bg-canvas text-text-muted hover:text-text-primary",
+                        )}
+                      >
+                        +{m}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 rounded-md border border-border-default bg-canvas p-4 sm:grid-cols-3">
+                <div>
+                  <span className="text-[10px] uppercase tracking-wider text-text-muted">
+                    Lance Sugerido
+                  </span>
+                  <div className="mt-1 font-mono-num text-lg font-semibold text-text-primary">
+                    {formatBRL(simulatedBid)}
+                  </div>
+                  <span className="font-mono-num text-[11px] text-text-muted">
+                    {simulatedDiscountPct >= 0
+                      ? `${simulatedDiscountPct.toFixed(1)}% abaixo do teto`
+                      : `${Math.abs(simulatedDiscountPct).toFixed(1)}% acima do teto`}
+                  </span>
+                </div>
+
+                <div>
+                  <span className="text-[10px] uppercase tracking-wider text-text-muted">
+                    Lucro Estimado
+                  </span>
+                  <div className="mt-1 font-mono-num text-lg font-semibold text-positive">
+                    {formatBRL(simulatedProfit)}
+                  </div>
+                  <span className="font-mono-num text-[11px] text-text-muted">
+                    Margem de {marginPct}%
+                  </span>
+                </div>
+
+                <div>
+                  <span className="text-[10px] uppercase tracking-wider text-text-muted">
+                    Desconto Médio do Órgão
+                  </span>
+                  <div className="mt-1 font-mono-num text-lg font-semibold text-action">
+                    {organAvgDiscount !== null ? formatPercent(organAvgDiscount) : "Sem histórico"}
+                  </div>
+                  <span className="font-mono-num text-[11px] text-text-muted">
+                    {organAvgDiscount !== null
+                      ? `Base: ${formatInteger(Number(hist.amostras_desconto))} itens`
+                      : "Use o teto como referência"}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Badge variant={viabilityStatus.variant}>{viabilityStatus.label}</Badge>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setTargetBidText(simulatedBid.toFixed(2));
+                    setStep(4);
+                  }}
+                >
+                  Levar este lance para a Decisão Final
+                  <ArrowRight size={13} strokeWidth={1.5} />
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card className="lg:col-span-5">
+            <CardHeader className="border-b border-border-default pb-3">
+              <CardTitle className="flex items-center gap-2 text-[14px]">
+                <Users size={15} strokeWidth={1.5} className="text-action" />
+                Quem costuma ganhar neste órgão
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-2.5 pt-4">
+              {hist.top_winners.length === 0 ? (
+                <p className="text-[12px] text-text-secondary">
+                  Ainda não há histórico de vencedores homologados para este órgão na base local.
+                </p>
+              ) : (
+                hist.top_winners.map((w, idx) => (
+                  <div
+                    key={w.cnpj_vencedor}
+                    className="flex items-center justify-between gap-2 rounded-md border border-border-default bg-canvas p-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate text-[12px] font-medium text-text-primary">
+                        #{idx + 1} · {w.razao_social || "Fornecedor"}
+                      </div>
+                      <div className="font-mono-num text-[11px] text-text-muted">
+                        {formatInteger(Number(w.itens_ganhos))} vitórias ·{" "}
+                        {formatCompactBRL(w.valor_total)}
+                      </div>
+                    </div>
+                    <Link href={`/competitors/?cnpj=${w.cnpj_vencedor}`}>
+                      <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px]">
+                        Ver perfil <ArrowUpRight size={11} />
+                      </Button>
+                    </Link>
+                  </div>
+                ))
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      ) : null}
+
+      {/* ETAPA 4: Decisão Final */}
+      {step === 4 ? (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <Card className="lg:col-span-6">
+            <CardHeader className="border-b border-border-default pb-3">
+              <CardTitle className="flex items-center gap-2 text-[14px]">
+                <Building2 size={15} strokeWidth={1.5} className="text-action" />
+                Resumo Objetivo para Decisão
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-3 pt-4">
+              <div className="flex items-center justify-between rounded-md border border-border-default bg-canvas p-3">
+                <div>
+                  <span className="text-[11px] text-text-muted">Recomendação do Sistema</span>
+                  <div className="mt-1">
+                    <Badge variant={verdictMeta.variant}>{verdictMeta.label}</Badge>
+                  </div>
+                </div>
+                <div className="text-right font-mono-num">
+                  <span className="text-[10px] uppercase text-text-muted">Índice Geral</span>
+                  <div className="text-2xl font-semibold text-text-primary">
+                    {decision.score_total}/100
+                  </div>
+                </div>
+              </div>
+
+              {decision.fatores_positivos.length > 0 ? (
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[11px] font-medium uppercase tracking-wider text-text-muted">
+                    Pontos a favor
+                  </span>
+                  {decision.fatores_positivos.map((p, idx) => (
+                    <div key={idx} className="flex items-start gap-2 text-[12px] text-text-secondary">
+                      <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-positive" />
+                      <span>{p}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+
+              {decision.riscos.length > 0 ? (
+                <div className="flex flex-col gap-1.5 pt-1">
+                  <span className="text-[11px] font-medium uppercase tracking-wider text-text-muted">
+                    Pontos de atenção
+                  </span>
+                  {decision.riscos.map((r, idx) => (
+                    <div key={idx} className="flex items-start gap-2 text-[12px] text-text-secondary">
+                      <AlertTriangle size={14} className="mt-0.5 shrink-0 text-warning" />
+                      <span>{r}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </CardContent>
+          </Card>
+
+          <Card className="lg:col-span-6">
+            <CardHeader className="border-b border-border-default pb-3">
+              <CardTitle className="flex items-center justify-between text-[14px]">
+                <span>Registrar Decisão na Esteira</span>
+                {!canEdit ? (
+                  <Badge variant="neutral">
+                    <Lock size={11} /> Somente leitura
+                  </Badge>
+                ) : null}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-4 pt-4">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {(
+                  [
+                    { id: "watching", label: "Acompanhar", icon: Bookmark },
+                    { id: "bidding", label: "Montar Proposta", icon: Scale },
+                    { id: "won", label: "Ganho", icon: Trophy },
+                    { id: "discarded", label: "Descartar", icon: XCircle },
+                  ] as const
+                ).map((opt) => {
+                  const Icon = opt.icon;
+                  const active = statusDraft === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={!canEdit}
+                      onClick={() => setStatusDraft(opt.id)}
+                      className={cn(
+                        "flex flex-col items-center justify-center gap-1 rounded-md border p-2.5 text-[11px] font-medium transition-colors",
+                        canEdit ? "cursor-pointer" : "cursor-not-allowed opacity-70",
+                        active
+                          ? "border-action bg-action/12 text-action"
+                          : "border-border-default bg-canvas text-text-secondary hover:text-text-primary",
+                      )}
+                    >
+                      <Icon size={15} strokeWidth={1.5} />
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-text-muted">
+                  Lance Alvo Definido (R$)
+                </label>
+                <Input
+                  value={targetBidText}
+                  disabled={!canEdit}
+                  onChange={(e) => setTargetBidText(e.target.value)}
+                  placeholder="Ex: 380000.00"
+                  className="font-mono-num"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-text-muted">
+                  Justificativa / Próximo Passo da Equipe
+                </label>
+                <Input
+                  value={notesDraft}
+                  disabled={!canEdit}
+                  onChange={(e) => setNotesDraft(e.target.value)}
+                  placeholder="Ex: Margem validada em 18%, solicitar certidões até sexta."
+                />
+              </div>
+
+              {savedNotice ? (
+                <div className="rounded-md border border-positive/40 bg-positive/10 px-3 py-2 text-[12px] text-positive">
+                  {savedNotice}
+                </div>
+              ) : null}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <Link href="/?tab=pipeline">
+                  <Button variant="outline" size="sm">
+                    Ver Minha Esteira
+                  </Button>
+                </Link>
+                {canEdit ? (
+                  <Button
+                    type="button"
+                    size="md"
+                    disabled={saveDecisionMutation.isPending}
+                    onClick={() => saveDecisionMutation.mutate(undefined)}
+                  >
+                    <Save size={14} strokeWidth={1.5} />
+                    {saveDecisionMutation.isPending ? "Salvando..." : "Salvar Decisão"}
+                  </Button>
+                ) : null}
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      ) : null}
+
+      {/* Navegação Inferior do Stepper */}
+      <div className="flex items-center justify-between border-t border-border-default pt-3">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={step === 1}
+          onClick={() => setStep((s) => Math.max(1, s - 1) as StepId)}
+        >
+          <ArrowLeft size={13} strokeWidth={1.5} />
+          Etapa anterior
+        </Button>
+        <span className="font-mono-num text-[11px] text-text-muted">
+          Etapa {step} de 4 · {STEPS[step - 1]?.label ?? ""}
+        </span>
+        <Button
+          type="button"
+          size="sm"
+          disabled={step === 4}
+          onClick={() => setStep((s) => Math.min(4, s + 1) as StepId)}
+        >
+          Próxima etapa
+          <ArrowRight size={13} strokeWidth={1.5} />
+        </Button>
+      </div>
+    </div>
+  );
+}
