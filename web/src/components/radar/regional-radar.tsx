@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -23,8 +24,11 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
+  SlidersHorizontal,
+  Tag,
   TrendingUp,
 } from "lucide-react";
+import { useWorkspace } from "@/components/providers/workspace-provider";
 import { TenderDrawer } from "@/components/radar/tender-drawer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -64,14 +68,29 @@ export function RegionalRadar() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const { workspace } = useWorkspace();
 
   const tab: TabMode =
     searchParams.get("tab") === "pre-edital" ? "pre-edital" : "open";
-  const uf = (searchParams.get("uf") || "PR").toUpperCase();
+  const uf = (searchParams.get("uf") || workspace.uf || "PR").toUpperCase();
   const ibge = searchParams.get("ibge") || "";
+  const activeNiche = searchParams.get("niche") || "";
   const urlQuery = searchParams.get("q") || "";
   const modalidade = searchParams.get("mod") || "";
   const chip = (searchParams.get("chip") as QuickChip) || "all";
+
+  const effectiveIBGEs = useMemo(() => {
+    if (ibge) return [ibge];
+    return workspace.ibge_codes;
+  }, [ibge, workspace.ibge_codes]);
+
+  const effectiveNiches = useMemo(() => {
+    if (activeNiche) return [activeNiche];
+    if (workspace.enabled_niches.length > 0 && workspace.enabled_niches.length < 8) {
+      return workspace.enabled_niches;
+    }
+    return [];
+  }, [activeNiche, workspace.enabled_niches]);
 
   const [searchDraft, setSearchDraft] = useState(urlQuery);
   const [sorting, setSorting] = useState<SortingState>([
@@ -111,8 +130,21 @@ export function RegionalRadar() {
   }, [searchDraft, urlQuery, updateParams]);
 
   const tendersQuery = useQuery({
-    queryKey: ["region-tenders", uf, ibge, urlQuery],
-    queryFn: () => b2gApi.regionTenders({ uf, ibge, q: urlQuery, limit: 100 }),
+    queryKey: [
+      "region-tenders",
+      uf,
+      effectiveIBGEs.join(","),
+      effectiveNiches.join(","),
+      urlQuery,
+    ],
+    queryFn: () =>
+      b2gApi.regionTenders({
+        uf,
+        ibges: effectiveIBGEs,
+        niches: effectiveNiches,
+        q: urlQuery,
+        limit: 100,
+      }),
   });
 
   const preEditalQuery = useQuery({
@@ -200,7 +232,12 @@ export function RegionalRadar() {
             <div className="truncate text-text-primary" title={row.original.objeto_compra}>
               {row.original.objeto_compra}
             </div>
-            <div className="mt-0.5 flex items-center gap-1.5 font-mono-num text-[11px] text-text-muted">
+            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono-num text-[11px] text-text-muted">
+              {row.original.nicho ? (
+                <Badge variant="action" className="px-1.5 py-0 text-[10px]">
+                  {row.original.nicho_label || row.original.nicho}
+                </Badge>
+              ) : null}
               <span>{row.original.numero_controle_pncp}</span>
             </div>
           </div>
@@ -281,13 +318,20 @@ export function RegionalRadar() {
           </span>
           <div>
             <h1 className="text-lg font-semibold leading-tight tracking-[-0.02em] text-text-primary">
-              Radar Regional · Campos Gerais ({uf})
+              Radar Regional · {workspace.region_name}
             </h1>
-            <div className="flex items-center gap-2 font-mono-num text-[11px] text-text-muted">
+            <div className="flex flex-wrap items-center gap-2 font-mono-num text-[11px] text-text-muted">
               <span>TRIAGEM · j/k NAVEGAM · ENTER INSPECIONA · / BUSCA</span>
               <DomainTooltip term="PNCP" label="PNCP" />
               <DomainTooltip term="LIQUIDEZ_FISCAL" label="Liquidez" />
               <DomainTooltip term="CEIS" label="CEIS" />
+              <Link
+                href="/settings/"
+                className="inline-flex items-center gap-1 text-action hover:underline"
+              >
+                <SlidersHorizontal size={10} strokeWidth={1.5} />
+                Personalizar região/nichos
+              </Link>
             </div>
           </div>
         </div>
@@ -383,9 +427,9 @@ export function RegionalRadar() {
               meta="Clique para limpar filtros"
               icon={FileText}
               tone="neutral"
-              active={tab === "open" && chip === "all" && !ibge && !modalidade}
+              active={tab === "open" && chip === "all" && !ibge && !modalidade && !activeNiche}
               onClick={() =>
-                updateParams({ tab: "", chip: "all", ibge: "", mod: "", q: "" })
+                updateParams({ tab: "", chip: "all", ibge: "", mod: "", q: "", niche: "" })
               }
             />
             <KPICard
@@ -503,6 +547,50 @@ export function RegionalRadar() {
                 </Badge>
               ) : null}
             </div>
+
+            {/* Chips de Nichos B2B com volume estimado na macrorregião */}
+            {tendersQuery.data?.niche_breakdown && tendersQuery.data.niche_breakdown.length > 0 ? (
+              <div className="flex w-full flex-wrap items-center gap-1.5 border-t border-border-default/60 pt-2.5">
+                <Tag size={12} strokeWidth={1.5} className="mr-0.5 text-text-muted" />
+                <button
+                  type="button"
+                  onClick={() => updateParams({ niche: "" })}
+                  className={cn(
+                    "h-6 rounded border px-2 text-[11px] transition-colors cursor-pointer",
+                    !activeNiche
+                      ? "border-action/50 bg-action/12 font-medium text-action"
+                      : "border-border-default bg-canvas text-text-secondary hover:text-text-primary",
+                  )}
+                >
+                  {workspace.enabled_niches.length < 8
+                    ? `Meus Nichos (${workspace.enabled_niches.length})`
+                    : "Todos os Nichos"}
+                </button>
+                {tendersQuery.data.niche_breakdown.map((nb) => {
+                  const selected = activeNiche === nb.slug;
+                  return (
+                    <button
+                      key={nb.slug}
+                      type="button"
+                      onClick={() =>
+                        updateParams({ niche: selected ? "" : nb.slug })
+                      }
+                      className={cn(
+                        "inline-flex h-6 items-center gap-1.5 rounded border px-2 text-[11px] transition-colors cursor-pointer",
+                        selected
+                          ? "border-action bg-action/15 font-medium text-action"
+                          : "border-border-default bg-canvas text-text-secondary hover:border-border-strong hover:text-text-primary",
+                      )}
+                    >
+                      <span>{nb.label.split(",")[0]}</span>
+                      <span className="font-mono-num text-[10px] text-text-muted">
+                        {nb.count} · {formatCompactBRL(nb.volume_estimado)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
           </CardHeader>
 
           {/* Estados: Loading / Error / Empty / Data */}

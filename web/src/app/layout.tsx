@@ -4,6 +4,7 @@ import "./globals.css";
 import { AppShell } from "@/components/layout/app-shell";
 import { AuthProvider } from "@/components/providers/auth-provider";
 import { QueryProvider } from "@/components/providers/query-provider";
+import { WorkspaceProvider } from "@/components/providers/workspace-provider";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 const inter = Inter({
@@ -34,7 +35,9 @@ export default function RootLayout({
         <QueryProvider>
           <TooltipProvider delayDuration={150}>
             <AuthProvider>
-              <AppShell>{children}</AppShell>
+              <WorkspaceProvider>
+                <AppShell>{children}</AppShell>
+              </WorkspaceProvider>
             </AuthProvider>
           </TooltipProvider>
         </QueryProvider>

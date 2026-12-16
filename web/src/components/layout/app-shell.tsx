@@ -18,11 +18,13 @@ import {
   Scale,
   Search,
   Shield,
+  SlidersHorizontal,
   Users,
   type LucideIcon,
 } from "lucide-react";
 import { CommandPalette } from "@/components/layout/command-palette";
 import { useAuth } from "@/components/providers/auth-provider";
+import { useWorkspace } from "@/components/providers/workspace-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -35,6 +37,7 @@ interface NavItem {
   shortLabel: string;
   icon: LucideIcon;
   roles?: Role[];
+  requiredNiche?: string;
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -43,8 +46,20 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/competitors/", label: "Concorrentes", shortLabel: "Concorrentes", icon: Users },
   { href: "/fiscal/", label: "Liquidez Fiscal", shortLabel: "Fiscal", icon: Building2 },
   { href: "/pre-edital/", label: "Pré-Edital", shortLabel: "Pré-Edital", icon: CalendarClock },
-  { href: "/saude/", label: "Vertical Saúde", shortLabel: "Saúde", icon: HeartPulse },
+  {
+    href: "/saude/",
+    label: "Vertical Saúde",
+    shortLabel: "Saúde",
+    icon: HeartPulse,
+    requiredNiche: "saude",
+  },
   { href: "/catalog/", label: "Catálogo & Alertas", shortLabel: "Catálogo", icon: PackageCheck },
+  {
+    href: "/settings/",
+    label: "Workspace",
+    shortLabel: "Workspace",
+    icon: SlidersHorizontal,
+  },
   {
     href: "/admin/",
     label: "Admin · RBAC",
@@ -72,6 +87,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const { user, isLoading, hasRole, logout } = useAuth();
+  const { workspace, isNicheEnabled } = useWorkspace();
 
   const health = useQuery({
     queryKey: ["healthz"],
@@ -83,9 +99,11 @@ export function AppShell({ children }: { children: ReactNode }) {
     return <>{children}</>;
   }
 
-  const visibleNav = NAV_ITEMS.filter(
-    (item) => !item.roles || hasRole(...item.roles),
-  );
+  const visibleNav = NAV_ITEMS.filter((item) => {
+    if (item.roles && !hasRole(...item.roles)) return false;
+    if (item.requiredNiche && !isNicheEnabled(item.requiredNiche)) return false;
+    return true;
+  });
   const activeNav =
     visibleNav.find((item) => cleanPath(item.href) === current) ?? visibleNav[0];
 
@@ -193,7 +211,18 @@ export function AppShell({ children }: { children: ReactNode }) {
         {/* Topbar */}
         <header className="sticky top-0 z-20 flex h-12 items-center justify-between gap-3 border-b border-border-default bg-surface px-5">
           <div className="flex items-center gap-2 text-[13px]">
-            <span className="text-text-muted">Campos Gerais · PR</span>
+            <Link
+              href="/settings/"
+              title="Configurar Macrorregião e Nichos"
+              className="inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-text-muted transition-colors hover:bg-elevated hover:text-text-primary"
+            >
+              <span>{workspace.region_name}</span>
+              {workspace.enabled_niches.length > 0 && workspace.enabled_niches.length < 8 ? (
+                <span className="font-mono-num text-[10px] text-action">
+                  ({workspace.enabled_niches.length}/8 nichos)
+                </span>
+              ) : null}
+            </Link>
             <span className="text-text-muted">/</span>
             <span className="font-medium text-text-primary">
               {activeNav?.label ?? "Terminal"}
