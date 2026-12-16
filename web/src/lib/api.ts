@@ -144,6 +144,31 @@ export interface TenderItemsResponse {
   query_ms: number;
 }
 
+export interface AuditFinding {
+  key: string; // prazo_entrega | local_entrega | amostra | atestado_tecnico | prazo_pagamento | garantia_validade
+  label: string;
+  found: boolean;
+  page?: number;
+  highlight?: string;
+  snippet?: string;
+  risk_level: "ok" | "attention" | "unknown";
+}
+
+export interface EditalAuditResult {
+  numero_controle_pncp: string;
+  source_doc_type: string;
+  source_doc_title: string;
+  source_url: string;
+  container_type: "pdf" | "zip" | "none" | string;
+  total_pages: number;
+  has_tr_content: boolean;
+  found_count: number;
+  notice?: string;
+  findings: AuditFinding[];
+  cached: boolean;
+  audited_at: string;
+}
+
 export interface TopItemRankingRow {
   codigo_catmat: string;
   descricao: string;
@@ -523,6 +548,11 @@ export const b2gApi = {
   tenderDossier: (numeroControle: string) =>
     request<TenderDossierResponse>(
       `/api/v1/tenders/dossier?numero_controle=${encodeURIComponent(numeroControle)}`,
+    ),
+
+  tenderAudit: (numeroControle: string, refresh = false) =>
+    request<EditalAuditResult>(
+      `/api/v1/tenders/audit?numero_controle=${encodeURIComponent(numeroControle)}${refresh ? "&refresh=true" : ""}`,
     ),
 
   compareTenders: (numeroControles: string[]) =>
