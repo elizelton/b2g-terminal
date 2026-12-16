@@ -1,12 +1,15 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
   Bookmark,
+  Check,
   CheckCircle2,
+  GitCompareArrows,
   Kanban,
   Lock,
   RefreshCw,
@@ -80,11 +83,21 @@ const COLUMNS: ColumnSpec[] = [
 ];
 
 export function DecisionPipeline() {
+  const router = useRouter();
   const { user, hasRole } = useAuth();
   const { workspace } = useWorkspace();
   const queryClient = useQueryClient();
   const canEdit = hasRole("analyst", "admin");
   const tenantId = user?.tenant_id ?? "";
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+
+  const toggleCompare = (nc: string) => {
+    setCompareIds((prev) => {
+      if (prev.includes(nc)) return prev.filter((id) => id !== nc);
+      if (prev.length >= 4) return prev;
+      return [...prev, nc];
+    });
+  };
 
   const decisionsQuery = useQuery({
     queryKey: ["tenant-decisions", tenantId],
@@ -277,21 +290,42 @@ export function DecisionPipeline() {
                   ) : (
                     list.map((rec) => {
                       const tender = tenderMap.get(rec.numero_controle_pncp);
+                      const checked = compareIds.includes(rec.numero_controle_pncp);
                       return (
                         <div
                           key={rec.numero_controle_pncp}
-                          className="flex flex-col gap-2 rounded-md border border-border-default bg-canvas p-3 transition-colors hover:border-border-strong"
+                          className={cn(
+                            "flex flex-col gap-2 rounded-md border bg-canvas p-3 transition-colors",
+                            checked
+                              ? "border-action bg-action/5"
+                              : "border-border-default hover:border-border-strong",
+                          )}
                         >
-                          <div className="min-w-0">
-                            <div className="truncate text-[12px] font-medium text-text-primary">
-                              {tender?.orgao_razao_social || rec.numero_controle_pncp}
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-[12px] font-medium text-text-primary">
+                                {tender?.orgao_razao_social || rec.numero_controle_pncp}
+                              </div>
                             </div>
-                            {tender ? (
-                              <p className="mt-1 line-clamp-2 text-[11px] leading-snug text-text-secondary">
-                                {tender.objeto_compra}
-                              </p>
-                            ) : null}
+                            <button
+                              type="button"
+                              title="Selecionar para comparar"
+                              onClick={() => toggleCompare(rec.numero_controle_pncp)}
+                              className={cn(
+                                "mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border cursor-pointer",
+                                checked
+                                  ? "border-action bg-action text-canvas"
+                                  : "border-border-strong bg-surface text-transparent hover:border-action",
+                              )}
+                            >
+                              <Check size={10} strokeWidth={2.5} />
+                            </button>
                           </div>
+                          {tender ? (
+                            <p className="line-clamp-2 text-[11px] leading-snug text-text-secondary">
+                              {tender.objeto_compra}
+                            </p>
+                          ) : null}
 
                           <div className="flex flex-wrap items-center justify-between gap-1 font-mono-num text-[11px]">
                             <span className="text-text-muted">
@@ -368,6 +402,40 @@ export function DecisionPipeline() {
           })}
         </div>
       )}
+
+      {compareIds.length > 0 ? (
+        <div className="fixed bottom-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-lg border border-action/50 bg-surface/95 px-4 py-2.5 shadow-xl backdrop-blur">
+          <div className="flex items-center gap-2 text-[12px] text-text-primary">
+            <GitCompareArrows size={15} strokeWidth={1.5} className="text-action" />
+            <span className="font-medium">
+              {compareIds.length} selecionada{compareIds.length > 1 ? "s" : ""}
+            </span>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => setCompareIds([])}
+            className="h-7 px-2 text-[11px]"
+          >
+            Limpar
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={compareIds.length < 2}
+            onClick={() =>
+              router.push(
+                `/compare/?ids=${compareIds.map((id) => encodeURIComponent(id)).join(",")}`,
+              )
+            }
+            className="h-7 px-3 text-[12px]"
+          >
+            Comparar {compareIds.length} selecionadas
+            <ArrowRight size={12} strokeWidth={1.5} />
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }

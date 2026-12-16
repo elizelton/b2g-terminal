@@ -213,6 +213,33 @@ export interface ListDecisionsResponse {
   query_ms: number;
 }
 
+export interface ComparedTenderItem {
+  tender: RegionalTenderRow;
+  items_count: number;
+  catmat_items_count: number;
+  fiscal_score?: FiscalScoreRow;
+  organ_history: OrganHistoryStats;
+  decision: DecisionVerdict;
+  niche_match: boolean;
+  region_match: boolean;
+  adherence_score: number;
+  highlights: string[];
+}
+
+export interface CompareHighlights {
+  best_overall: string;
+  best_payer: string;
+  best_margin: string;
+  lowest_competition: string;
+}
+
+export interface CompareTendersResponse {
+  count: number;
+  items: ComparedTenderItem[];
+  highlights: CompareHighlights;
+  query_ms: number;
+}
+
 export interface ExpiringContractRow {
   numero_controle_contrato: string;
   orgao_cnpj: string;
@@ -483,6 +510,12 @@ export const b2gApi = {
     request<TenderDossierResponse>(
       `/api/v1/tenders/dossier?numero_controle=${encodeURIComponent(numeroControle)}`,
     ),
+
+  compareTenders: (numeroControles: string[]) =>
+    request<CompareTendersResponse>("/api/v1/tenders/compare", {
+      method: "POST",
+      body: JSON.stringify({ numero_controles: numeroControles }),
+    }),
 
   regionalRankings: (params?: {
     uf?: string;

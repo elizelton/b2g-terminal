@@ -12,6 +12,7 @@ import {
   ChevronRight,
   ClipboardCheck,
   Command as CommandIcon,
+  GitCompareArrows,
   HeartPulse,
   Kanban,
   LogOut,
@@ -46,12 +47,13 @@ interface NavItem {
 
 const PRIMARY_NAV: NavItem[] = [
   { href: "/", label: "Oportunidades", shortLabel: "Oportunidades", icon: Radar },
-  { href: "/analyze/", label: "Análise Guiada", shortLabel: "Analisar", icon: ClipboardCheck },
+  { href: "/compare/", label: "Comparar", shortLabel: "Comparar", icon: GitCompareArrows },
   { href: "/pipeline/", label: "Funil", shortLabel: "Funil", icon: Kanban },
   { href: "/settings/", label: "Configurações", shortLabel: "Config.", icon: SlidersHorizontal },
 ];
 
 const SECONDARY_NAV: NavItem[] = [
+  { href: "/analyze/", label: "Análise Guiada", shortLabel: "Analisar", icon: ClipboardCheck },
   { href: "/prices/", label: "Curva de Preços", shortLabel: "Preços", icon: Scale },
   { href: "/competitors/", label: "Concorrentes", shortLabel: "Concorrentes", icon: Users },
   { href: "/fiscal/", label: "Liquidez Fiscal", shortLabel: "Fiscal", icon: Building2 },
