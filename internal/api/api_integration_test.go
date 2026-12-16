@@ -378,8 +378,14 @@ func TestTenantWorkspaceAndMultiIBGERadarIntegration(t *testing.T) {
 		if _, err := ch.Exec(ctx, "DROP TABLE IF EXISTS "+spec.table); err != nil {
 			t.Fatalf("drop %s: %v", spec.table, err)
 		}
-		if _, err := ch.Exec(ctx, string(raw)); err != nil {
-			t.Fatalf("aplicar %s: %v", spec.path, err)
+		for _, stmt := range strings.Split(string(raw), ";") {
+			stmt = strings.TrimSpace(stmt)
+			if stmt == "" {
+				continue
+			}
+			if _, err := ch.Exec(ctx, stmt); err != nil {
+				t.Fatalf("aplicar %s: %v", spec.path, err)
+			}
 		}
 	}
 
@@ -652,8 +658,14 @@ func TestDeepSyncEditalItemsAndRankingsIntegration(t *testing.T) {
 				t.Fatalf("drop %s: %v", tbl, err)
 			}
 		}
-		if _, err := ch.Exec(ctx, string(raw)); err != nil {
-			t.Fatalf("aplicar %s: %v", spec.path, err)
+		for _, stmt := range strings.Split(string(raw), ";") {
+			stmt = strings.TrimSpace(stmt)
+			if stmt == "" {
+				continue
+			}
+			if _, err := ch.Exec(ctx, stmt); err != nil {
+				t.Fatalf("aplicar %s: %v", spec.path, err)
+			}
 		}
 	}
 
