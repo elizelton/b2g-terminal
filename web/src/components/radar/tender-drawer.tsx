@@ -2,10 +2,11 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ArrowUpRight,
+  Bookmark,
   Building2,
   Check,
   CheckCircle2,
@@ -14,13 +15,18 @@ import {
   FileText,
   Gauge,
   Package,
+  Save,
   Scale,
+  Trophy,
   Users,
+  XCircle,
 } from "lucide-react";
 import { DecisionScorecard } from "@/components/analytics/decision-scorecard";
+import { useAuth } from "@/components/providers/auth-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DomainTooltip } from "@/components/ui/domain-tooltip";
+import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import {
   Sheet,
@@ -30,7 +36,12 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
-import { b2gApi, type RegionalTenderRow } from "@/lib/api";
+import {
+  b2gApi,
+  type DecisionStatus,
+  type RegionalTenderRow,
+  type TenderDecisionRecord,
+} from "@/lib/api";
 import {
   formatBRL,
   formatCNPJ,
@@ -43,6 +54,7 @@ import { cn } from "@/lib/utils";
 
 interface TenderDrawerProps {
   tender: RegionalTenderRow | null;
+  decisionRecord?: TenderDecisionRecord;
   onClose: () => void;
 }
 
@@ -63,13 +75,58 @@ function faixaVariant(faixa?: string) {
   return "critical" as const;
 }
 
-export function TenderDrawer({ tender, onClose }: TenderDrawerProps) {
+export function TenderDrawer({ tender, decisionRecord, onClose }: TenderDrawerProps) {
+  const { user, hasRole } = useAuth();
+  const queryClient = useQueryClient();
+  const canEdit = hasRole("analyst", "admin");
+
   const [copied, setCopied] = useState(false);
   const [activeTab, setActiveTab] = useState<DrawerTab>("resumo");
+  const [statusDraft, setStatusDraft] = useState<DecisionStatus>(
+    decisionRecord?.status ?? "watching",
+  );
+  const [targetBidDraft, setTargetBidDraft] = useState<string>(
+    decisionRecord?.target_bid_value ? String(decisionRecord.target_bid_value) : "",
+  );
+  const [notesDraft, setNotesDraft] = useState<string>(decisionRecord?.notes ?? "");
+  const [savedFeedback, setSavedFeedback] = useState(false);
 
   useEffect(() => {
     setActiveTab("resumo");
+    setSavedFeedback(false);
   }, [tender?.numero_controle_pncp]);
+
+  useEffect(() => {
+    setStatusDraft(decisionRecord?.status ?? "watching");
+    setTargetBidDraft(
+      decisionRecord?.target_bid_value ? String(decisionRecord.target_bid_value) : "",
+    );
+    setNotesDraft(decisionRecord?.notes ?? "");
+  }, [decisionRecord, tender?.numero_controle_pncp]);
+
+  const saveDecisionMutation = useMutation({
+    mutationFn: (overrideStatus?: DecisionStatus) => {
+      const tenantId = user?.tenant_id ?? "";
+      const st = overrideStatus ?? statusDraft;
+      const val = Number(targetBidDraft.replace(",", ".")) || 0;
+      return b2gApi.putDecision(tenantId, {
+        numero_controle_pncp: tender!.numero_controle_pncp,
+        status: st,
+        target_bid_value: val,
+        notes: notesDraft.trim(),
+      });
+    },
+    onSuccess: (saved) => {
+      setStatusDraft(saved.status);
+      setSavedFeedback(true);
+      setTimeout(() => setSavedFeedback(false), 2000);
+      if (user?.tenant_id) {
+        void queryClient.invalidateQueries({
+          queryKey: ["tenant-decisions", user.tenant_id],
+        });
+      }
+    },
+  });
 
   const dossierQuery = useQuery({
     queryKey: ["tender-dossier", tender?.numero_controle_pncp],
@@ -165,6 +222,96 @@ export function TenderDrawer({ tender, onClose }: TenderDrawerProps) {
                 </div>
               ) : activeTab === "resumo" ? (
                 <>
+                  {/* Esteira de Decisão da Equipe (Postgres) */}
+                  <div className="flex flex-col gap-2.5 rounded-md border border-border-default bg-surface p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium uppercase tracking-[0.05em] text-text-muted">
+                        Esteira da Equipe
+                      </span>
+                      {decisionRecord ? (
+                        <span className="font-mono-num text-[10px] text-text-muted">
+                          por {decisionRecord.updated_by}
+                        </span>
+                      ) : (
+                        <span className="font-mono-num text-[10px] text-text-muted">
+                          Em triagem
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {(
+                        [
+                          { id: "watching", label: "Acompanhar", icon: Bookmark, tone: "border-positive/60 bg-positive/12 text-positive" },
+                          { id: "bidding", label: "Proposta", icon: Scale, tone: "border-action/60 bg-action/12 text-action" },
+                          { id: "won", label: "Ganho", icon: Trophy, tone: "border-positive bg-positive/20 text-positive" },
+                          { id: "discarded", label: "Descartar", icon: XCircle, tone: "border-critical/60 bg-critical/12 text-critical" },
+                        ] as const
+                      ).map((opt) => {
+                        const Icon = opt.icon;
+                        const selected = statusDraft === opt.id && (Boolean(decisionRecord) || savedFeedback);
+                        const isDraftSelected = statusDraft === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            disabled={!canEdit || saveDecisionMutation.isPending}
+                            onClick={() => {
+                              setStatusDraft(opt.id);
+                              if (canEdit) saveDecisionMutation.mutate(opt.id);
+                            }}
+                            className={cn(
+                              "inline-flex h-7 items-center justify-center gap-1 rounded border px-1.5 text-[11px] font-medium transition-colors",
+                              canEdit ? "cursor-pointer" : "cursor-not-allowed opacity-70",
+                              selected || isDraftSelected
+                                ? opt.tone
+                                : "border-border-default bg-canvas text-text-secondary hover:text-text-primary",
+                            )}
+                          >
+                            <Icon size={11} strokeWidth={1.5} />
+                            <span className="truncate">{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2">
+                      <Input
+                        value={targetBidDraft}
+                        disabled={!canEdit}
+                        onChange={(e) => setTargetBidDraft(e.target.value)}
+                        placeholder="Lance alvo (R$)"
+                        className="h-7 font-mono-num text-[11px]"
+                      />
+                      <Input
+                        value={notesDraft}
+                        disabled={!canEdit}
+                        onChange={(e) => setNotesDraft(e.target.value)}
+                        placeholder="Nota da equipe (margem, exigências...)"
+                        className="col-span-2 h-7 text-[11px]"
+                      />
+                    </div>
+
+                    {canEdit ? (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono-num text-[10px] text-positive">
+                          {savedFeedback ? "Decisão salva no Postgres." : ""}
+                        </span>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={saveDecisionMutation.isPending}
+                          onClick={() => saveDecisionMutation.mutate(undefined)}
+                          className="h-6 px-2 text-[11px]"
+                        >
+                          <Save size={11} strokeWidth={1.5} />
+                          {saveDecisionMutation.isPending ? "Salvando..." : "Salvar Nota"}
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
+
                   {/* Scorecard Explicável */}
                   {decision ? (
                     <div className="flex flex-col gap-2.5">

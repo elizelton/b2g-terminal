@@ -15,6 +15,7 @@ import {
 import {
   AlertTriangle,
   ArrowUpDown,
+  Bookmark,
   CalendarClock,
   Clock,
   FileText,
@@ -28,6 +29,7 @@ import {
   Tag,
   TrendingUp,
 } from "lucide-react";
+import { useAuth } from "@/components/providers/auth-provider";
 import { useWorkspace } from "@/components/providers/workspace-provider";
 import { TenderDrawer } from "@/components/radar/tender-drawer";
 import { Badge } from "@/components/ui/badge";
@@ -45,7 +47,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { b2gApi, type RegionalTenderRow } from "@/lib/api";
+import { b2gApi, type DecisionStatus, type RegionalTenderRow, type TenderDecisionRecord } from "@/lib/api";
 import {
   formatBRL,
   formatCompactBRL,
@@ -61,17 +63,32 @@ const CAMPOS_GERAIS_CITIES = [
   { ibge: "4104659", label: "Carambeí" },
 ];
 
-type TabMode = "open" | "pre-edital";
+type TabMode = "open" | "pipeline" | "pre-edital";
 type QuickChip = "all" | "high_value" | "homologated";
+
+function decisionBadgeMeta(status: DecisionStatus) {
+  switch (status) {
+    case "watching":
+      return { label: "Acompanhando", variant: "positive" as const };
+    case "bidding":
+      return { label: "Em Proposta", variant: "action" as const };
+    case "won":
+      return { label: "Ganho", variant: "positive" as const };
+    case "discarded":
+      return { label: "Descartado", variant: "critical" as const };
+  }
+}
 
 export function RegionalRadar() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const { user } = useAuth();
   const { workspace } = useWorkspace();
 
+  const rawTab = searchParams.get("tab");
   const tab: TabMode =
-    searchParams.get("tab") === "pre-edital" ? "pre-edital" : "open";
+    rawTab === "pre-edital" ? "pre-edital" : rawTab === "pipeline" ? "pipeline" : "open";
   const uf = (searchParams.get("uf") || workspace.uf || "PR").toUpperCase();
   const ibge = searchParams.get("ibge") || "";
   const activeNiche = searchParams.get("niche") || "";
@@ -152,6 +169,30 @@ export function RegionalRadar() {
     queryFn: () => b2gApi.expiringContracts({ uf, days: 120 }),
   });
 
+  const decisionsQuery = useQuery({
+    queryKey: ["tenant-decisions", user?.tenant_id ?? ""],
+    queryFn: () => b2gApi.listDecisions(user!.tenant_id),
+    enabled: Boolean(user?.tenant_id),
+  });
+
+  const decisionsMap = useMemo(() => {
+    const map = new Map<string, TenderDecisionRecord>();
+    for (const d of decisionsQuery.data?.decisions ?? []) {
+      map.set(d.numero_controle_pncp, d);
+    }
+    return map;
+  }, [decisionsQuery.data]);
+
+  const activePipelineCount = useMemo(() => {
+    let n = 0;
+    for (const d of decisionsQuery.data?.decisions ?? []) {
+      if (d.status === "watching" || d.status === "bidding" || d.status === "won") {
+        n++;
+      }
+    }
+    return n;
+  }, [decisionsQuery.data]);
+
   const rawTenders = useMemo(
     () => tendersQuery.data?.tenders ?? [],
     [tendersQuery.data],
@@ -167,12 +208,16 @@ export function RegionalRadar() {
 
   const filteredTenders = useMemo(() => {
     return rawTenders.filter((row) => {
+      if (tab === "pipeline") {
+        const d = decisionsMap.get(row.numero_controle_pncp);
+        if (!d || d.status === "discarded") return false;
+      }
       if (modalidade && row.modalidade_nome !== modalidade) return false;
       if (chip === "high_value" && row.valor_total_estimado < 500_000) return false;
       if (chip === "homologated" && row.valor_total_homologado <= 0) return false;
       return true;
     });
-  }, [rawTenders, modalidade, chip]);
+  }, [rawTenders, tab, decisionsMap, modalidade, chip]);
 
   // Keyboard navigation j / k / Enter / "/"
   useEffect(() => {
@@ -193,7 +238,7 @@ export function RegionalRadar() {
       } else if (e.key === "k") {
         e.preventDefault();
         setSelectedIndex((i) => Math.max(i - 1, 0));
-      } else if (e.key === "Enter" && tab === "open" && inspectedTender === null) {
+      } else if (e.key === "Enter" && (tab === "open" || tab === "pipeline") && inspectedTender === null) {
         const current = filteredTenders[selectedIndex];
         if (current) {
           e.preventDefault();
@@ -227,21 +272,30 @@ export function RegionalRadar() {
       {
         accessorKey: "objeto_compra",
         header: "Objeto da Contratação",
-        cell: ({ row }) => (
-          <div className="max-w-[420px]">
-            <div className="truncate text-text-primary" title={row.original.objeto_compra}>
-              {row.original.objeto_compra}
+        cell: ({ row }) => {
+          const dec = decisionsMap.get(row.original.numero_controle_pncp);
+          const decMeta = dec ? decisionBadgeMeta(dec.status) : null;
+          return (
+            <div className="max-w-[420px]">
+              <div className="truncate text-text-primary" title={row.original.objeto_compra}>
+                {row.original.objeto_compra}
+              </div>
+              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono-num text-[11px] text-text-muted">
+                {decMeta ? (
+                  <Badge variant={decMeta.variant} className="px-1.5 py-0 text-[10px]">
+                    {decMeta.label}
+                  </Badge>
+                ) : null}
+                {row.original.nicho ? (
+                  <Badge variant="action" className="px-1.5 py-0 text-[10px]">
+                    {row.original.nicho_label || row.original.nicho}
+                  </Badge>
+                ) : null}
+                <span>{row.original.numero_controle_pncp}</span>
+              </div>
             </div>
-            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono-num text-[11px] text-text-muted">
-              {row.original.nicho ? (
-                <Badge variant="action" className="px-1.5 py-0 text-[10px]">
-                  {row.original.nicho_label || row.original.nicho}
-                </Badge>
-              ) : null}
-              <span>{row.original.numero_controle_pncp}</span>
-            </div>
-          </div>
-        ),
+          );
+        },
       },
       {
         accessorKey: "modalidade_nome",
@@ -289,7 +343,7 @@ export function RegionalRadar() {
         ),
       },
     ],
-    [],
+    [decisionsMap],
   );
 
   const table = useReactTable({
@@ -353,6 +407,22 @@ export function RegionalRadar() {
               Editais Abertos
               <span className="font-mono-num text-[11px] text-text-muted">
                 {formatInteger(totalEditais)}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => updateParams({ tab: "pipeline" })}
+              className={cn(
+                "inline-flex h-7 items-center gap-1.5 rounded px-2.5 text-[12px] font-medium transition-colors cursor-pointer",
+                tab === "pipeline"
+                  ? "bg-elevated text-text-primary"
+                  : "text-text-secondary hover:text-text-primary",
+              )}
+            >
+              <Bookmark size={13} strokeWidth={1.5} />
+              Minha Esteira
+              <span className="font-mono-num text-[11px] text-positive">
+                {formatInteger(activePipelineCount)}
               </span>
             </button>
             <button
@@ -460,8 +530,8 @@ export function RegionalRadar() {
         )}
       </section>
 
-      {/* Corpo Principal (~70% da viewport): Tabela de Triagem */}
-      {tab === "open" ? (
+      {/* Corpo Principal (~70% da viewport): Tabela de Triagem ou Minha Esteira */}
+      {tab === "open" || tab === "pipeline" ? (
         <Card>
           <CardHeader className="flex-wrap gap-3 border-b border-border-default pb-3">
             {/* Cidades + Chips rápidos */}
@@ -762,6 +832,9 @@ export function RegionalRadar() {
 
       <TenderDrawer
         tender={inspectedTender}
+        decisionRecord={
+          inspectedTender ? decisionsMap.get(inspectedTender.numero_controle_pncp) : undefined
+        }
         onClose={() => setInspectedTender(null)}
       />
     </div>

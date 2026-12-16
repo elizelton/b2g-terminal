@@ -100,6 +100,12 @@ func (s *Server) routes() {
 		s.protectTenant("tenant_id", http.HandlerFunc(s.handleGetTenantWorkspace), allRoles...))
 	s.mux.Handle("PUT /api/v1/tenants/{tenant_id}/workspace",
 		s.protectTenant("tenant_id", http.HandlerFunc(s.handlePutTenantWorkspace), writeRoles...))
+	s.mux.Handle("GET /api/v1/tenants/{tenant_id}/decisions",
+		s.protectTenant("tenant_id", http.HandlerFunc(s.handleListTenantDecisions), allRoles...))
+	s.mux.Handle("PUT /api/v1/tenants/{tenant_id}/decisions",
+		s.protectTenant("tenant_id", http.HandlerFunc(s.handlePutTenantDecision), writeRoles...))
+	s.mux.Handle("PUT /api/v1/tenants/{tenant_id}/decisions/{numero_controle}",
+		s.protectTenant("tenant_id", http.HandlerFunc(s.handlePutTenantDecision), writeRoles...))
 	s.mux.Handle("POST /api/v1/tenants/{tenant_id}/catalog",
 		s.protectTenant("tenant_id", http.HandlerFunc(s.handleUpsertCatalog), writeRoles...))
 	s.mux.Handle("GET /api/v1/tenants/{tenant_id}/alerts",

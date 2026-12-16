@@ -187,6 +187,32 @@ export interface TenderDossierResponse {
   query_ms: number;
 }
 
+export type DecisionStatus = "watching" | "bidding" | "won" | "discarded";
+
+export interface TenderDecisionRecord {
+  tenant_id: string;
+  numero_controle_pncp: string;
+  status: DecisionStatus;
+  target_bid_value: number;
+  notes: string;
+  updated_by: string;
+  updated_at: string;
+}
+
+export interface TenderDecisionInput {
+  numero_controle_pncp: string;
+  status: DecisionStatus;
+  target_bid_value?: number;
+  notes?: string;
+}
+
+export interface ListDecisionsResponse {
+  tenant_id: string;
+  count: number;
+  decisions: TenderDecisionRecord[];
+  query_ms: number;
+}
+
 export interface ExpiringContractRow {
   numero_controle_contrato: string;
   orgao_cnpj: string;
@@ -412,6 +438,22 @@ export const b2gApi = {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
+
+  listDecisions: (tenantId: string, status?: DecisionStatus) => {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : "";
+    return request<ListDecisionsResponse>(
+      `/api/v1/tenants/${encodeURIComponent(tenantId)}/decisions${qs}`,
+    );
+  },
+
+  putDecision: (tenantId: string, payload: TenderDecisionInput) =>
+    request<TenderDecisionRecord>(
+      `/api/v1/tenants/${encodeURIComponent(tenantId)}/decisions`,
+      {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      },
+    ),
 
   regionTenders: (params?: {
     uf?: string;
