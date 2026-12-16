@@ -212,11 +212,36 @@ export interface DecisionVerdict {
   riscos: string[];
 }
 
+export interface EnrichedCompetitor {
+  cnpj: string;
+  razao_social: string;
+  vitorias: number;
+  valor_total: number;
+  porte?: string;
+  municipio?: string;
+  uf?: string;
+  proximity_level: "local" | "same_state" | "other_state" | "unknown" | string;
+  proximity_label?: string;
+  capital_social?: number;
+  data_inicio_atividade?: string;
+  cnae_principal?: string;
+  situacao_cadastral?: string;
+  shared_partners?: string[];
+  enriched: boolean;
+}
+
+export interface SharedPartnerAlert {
+  partner_name: string;
+  cnpjs: string[];
+}
+
 export interface TenderDossierResponse {
   tender: RegionalTenderRow;
   items: EditalItemRow[];
   fiscal_score?: FiscalScoreRow;
   organ_history: OrganHistoryStats;
+  enriched_winners?: EnrichedCompetitor[];
+  shared_partners_alerts?: SharedPartnerAlert[];
   decision: DecisionVerdict;
   query_ms: number;
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/elizelton/b2g-terminal/internal/auth"
+	"github.com/elizelton/b2g-terminal/internal/enrichment"
 	"github.com/elizelton/b2g-terminal/internal/pncp"
 	"github.com/elizelton/b2g-terminal/internal/storage"
 )
@@ -22,6 +23,7 @@ type Server struct {
 	pg         *storage.PostgresStore
 	auth       *auth.Service
 	pncpClient *pncp.Client
+	cnpjClient *enrichment.CNPJClient
 	webDistDir string
 	mux        *http.ServeMux
 	handler    http.Handler
@@ -51,11 +53,19 @@ func WithPNCPClient(c *pncp.Client) Option {
 	}
 }
 
+// WithCNPJClient injeta um cliente de enriquecimento CNPJ customizado (ex.: stub HTTP em testes).
+func WithCNPJClient(c *enrichment.CNPJClient) Option {
+	return func(s *Server) {
+		s.cnpjClient = c
+	}
+}
+
 func NewServer(ch *storage.ClickHouseStore, pg *storage.PostgresStore, opts ...Option) *Server {
 	s := &Server{
-		ch:  ch,
-		pg:  pg,
-		mux: http.NewServeMux(),
+		ch:         ch,
+		pg:         pg,
+		cnpjClient: enrichment.NewCNPJClient(),
+		mux:        http.NewServeMux(),
 	}
 	for _, opt := range opts {
 		if opt != nil {
