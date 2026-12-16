@@ -371,6 +371,7 @@ func TestTenantWorkspaceAndMultiIBGERadarIntegration(t *testing.T) {
 	}{
 		{"pncp_contratacoes", "../../migrations/clickhouse/001_pncp_contratacoes.sql"},
 		{"pncp_itens_resultados", "../../migrations/clickhouse/002_pncp_itens_resultados.sql"},
+		{"pncp_edital_itens", "../../migrations/clickhouse/005_pncp_edital_itens.sql"},
 	} {
 		raw, err := os.ReadFile(spec.path)
 		if err != nil {
@@ -642,7 +643,28 @@ func TestTenantWorkspaceAndMultiIBGERadarIntegration(t *testing.T) {
 		t.Fatalf("esteira de decisoes inesperada: %+v", listDec)
 	}
 
-	t.Logf("[OK] Workspace Postgres, Esteira de Decisoes (RBAC + anti-IDOR) e Radar Multi-IBGE + Nichos validados E2E")
+	// 11. Comparacao Lado a Lado (POST /api/v1/tenders/compare) cruzando com Workspace do tenant
+	cmpResp, err := analystClient.Post(
+		ts.URL+"/api/v1/tenders/compare",
+		"application/json",
+		strings.NewReader(`{"numero_controles":["pncp-pg-obras-1","pncp-cwb-frota-3"]}`),
+	)
+	if err != nil {
+		t.Fatalf("POST compare: %v", err)
+	}
+	defer cmpResp.Body.Close()
+	if cmpResp.StatusCode != http.StatusOK {
+		t.Fatalf("esperado 200 em POST compare, obtido=%d", cmpResp.StatusCode)
+	}
+	var cmpOut api.CompareTendersResponse
+	if err := json.NewDecoder(cmpResp.Body).Decode(&cmpOut); err != nil {
+		t.Fatalf("decode compare: %v", err)
+	}
+	if cmpOut.Count != 2 || cmpOut.Highlights.BestOverall != "pncp-pg-obras-1" || !cmpOut.Items[0].NicheMatch || !cmpOut.Items[0].RegionMatch {
+		t.Fatalf("resultado de comparacao inesperado: %+v", cmpOut)
+	}
+
+	t.Logf("[OK] Workspace Postgres, Esteira de Decisoes, Comparador de Aderencia e Radar Multi-IBGE validados E2E")
 }
 
 func TestDeepSyncEditalItemsAndRankingsIntegration(t *testing.T) {
