@@ -235,3 +235,56 @@ func TestComputeExplainableVerdict(t *testing.T) {
 		t.Fatalf("esperado veredito NO-GO com riscos explicitos, obtido: %+v", vNoGo)
 	}
 }
+
+func TestBuildComparisonAdherenceAndHighlights(t *testing.T) {
+	ws := storage.TenantWorkspace{
+		TenantID:      "t-1",
+		UF:            "PR",
+		IBGECodes:     []string{"4119905"},
+		EnabledNiches: []string{"obras_engenharia"},
+	}
+
+	entries := []CompareInput{
+		{
+			Tender: storage.RegionalTenderRow{
+				NumeroControlePNCP: "edital-fraco",
+				UF:                 "SP",
+				CodigoIBGE:         "3550308",
+				Nicho:              "saude",
+				ValorTotalEstimado: 900000,
+			},
+			FiscalScore: &storage.FiscalScoreRow{Score: 38, CAPAGNota: "D"},
+			OrganHistory: storage.OrganHistoryStats{
+				AmostrasDesconto: 10,
+				DescontoMedioPct: 32.0,
+			},
+		},
+		{
+			Tender: storage.RegionalTenderRow{
+				NumeroControlePNCP: "edital-forte",
+				UF:                 "PR",
+				CodigoIBGE:         "4119905",
+				Nicho:              "obras_engenharia",
+				ValorTotalEstimado: 650000,
+			},
+			Items:       []storage.EditalItemRow{{ItemKey: "k1", NumeroItem: 1, CodigoCATMAT: "123456"}},
+			FiscalScore: &storage.FiscalScoreRow{Score: 88, CAPAGNota: "A"},
+			OrganHistory: storage.OrganHistoryStats{
+				AmostrasDesconto: 8,
+				DescontoMedioPct: 8.5,
+				TopWinners:       []storage.CompetitorSummary{{CNPJVencedor: "11222333000181"}},
+			},
+		},
+	}
+
+	res := BuildComparison(entries, ws)
+	if res.Count != 2 || res.Highlights.BestOverall != "edital-forte" || res.Highlights.BestPayer != "edital-forte" {
+		t.Fatalf("comparacao inesperada: %+v", res)
+	}
+	if res.Items[0].Tender.NumeroControlePNCP != "edital-forte" || !res.Items[0].NicheMatch || !res.Items[0].RegionMatch {
+		t.Fatalf("esperado edital-forte em 1o lugar com match de nicho e regiao: %+v", res.Items[0])
+	}
+	if res.Items[0].AdherenceScore <= res.Items[1].AdherenceScore {
+		t.Fatalf("aderencia do vencedor (%d) deveria superar o perdedor (%d)", res.Items[0].AdherenceScore, res.Items[1].AdherenceScore)
+	}
+}
