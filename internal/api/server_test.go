@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/elizelton/b2g-terminal/internal/auth"
+	"github.com/elizelton/b2g-terminal/internal/storage"
 )
 
 func TestAPI_HealthAndValidation(t *testing.T) {
@@ -197,5 +198,40 @@ func TestTaxonomyAndRegionValidationUnit(t *testing.T) {
 	srv.ServeHTTP(rec3, httptest.NewRequest(http.MethodGet, "/api/v1/tenants/demo/workspace", nil))
 	if rec3.Code != http.StatusOK || !strings.Contains(rec3.Body.String(), `"is_default":true`) {
 		t.Fatalf("esperado 200 default workspace, obtido=%d body=%s", rec3.Code, rec3.Body.String())
+	}
+}
+
+func TestComputeExplainableVerdict(t *testing.T) {
+	tender := storage.RegionalTenderRow{
+		NumeroControlePNCP: "76175884000187-1-000042/2026",
+		CodigoIBGE:         "4119905",
+		ValorTotalEstimado: 500000,
+	}
+	items := []storage.EditalItemRow{
+		{ItemKey: "k1", NumeroItem: 1, CodigoCATMAT: "267203"},
+	}
+	fiscalBom := &storage.FiscalScoreRow{Score: 86, CAPAGNota: "A"}
+	histBom := storage.OrganHistoryStats{
+		AmostrasDesconto: 12,
+		DescontoMedioPct: 9.5,
+		TopWinners: []storage.CompetitorSummary{
+			{CNPJVencedor: "11222333000181"},
+			{CNPJVencedor: "33444555000103"},
+		},
+	}
+
+	vGo := ComputeExplainableVerdict(tender, items, fiscalBom, histBom)
+	if vGo.Verdict != "GO" || !strings.Contains(vGo.Resumo, "CAPAG A") || len(vGo.FatoresPositivos) < 3 {
+		t.Fatalf("esperado veredito GO explicavel, obtido: %+v", vGo)
+	}
+
+	fiscalRuim := &storage.FiscalScoreRow{Score: 32, CAPAGNota: "D"}
+	histRuim := storage.OrganHistoryStats{
+		AmostrasDesconto: 15,
+		DescontoMedioPct: 34.0,
+	}
+	vNoGo := ComputeExplainableVerdict(tender, nil, fiscalRuim, histRuim)
+	if vNoGo.Verdict != "NO-GO" || len(vNoGo.Riscos) < 2 {
+		t.Fatalf("esperado veredito NO-GO com riscos explicitos, obtido: %+v", vNoGo)
 	}
 }

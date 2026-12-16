@@ -826,5 +826,25 @@ func TestDeepSyncEditalItemsAndRankingsIntegration(t *testing.T) {
 		t.Fatalf("rankings inesperados: %+v", rkOut)
 	}
 
-	t.Logf("[OK] DeepSync (2x idempotente), /tenders/items e /region/intelligence/rankings validados E2E")
+	// 4d. GET /api/v1/tenders/dossier?numero_controle=... -> edital + 2 itens + historico real do orgao + veredito explicavel
+	dosResp, err := client.Get(ts.URL + "/api/v1/tenders/dossier?numero_controle=" + nc)
+	if err != nil {
+		t.Fatalf("GET dossier: %v", err)
+	}
+	defer dosResp.Body.Close()
+	if dosResp.StatusCode != http.StatusOK {
+		t.Fatalf("esperado 200 em dossier, obtido=%d", dosResp.StatusCode)
+	}
+	var dosOut api.TenderDossierResponse
+	if err := json.NewDecoder(dosResp.Body).Decode(&dosOut); err != nil {
+		t.Fatalf("decode dossier: %v", err)
+	}
+	if dosOut.Tender.NumeroControlePNCP != nc || len(dosOut.Items) != 2 || dosOut.OrganHistory.TotalEditais != 1 || len(dosOut.OrganHistory.TopWinners) != 1 {
+		t.Fatalf("dossie inesperado: %+v", dosOut)
+	}
+	if dosOut.Decision.Verdict == "" || dosOut.Decision.Resumo == "" {
+		t.Fatalf("veredito explicavel vazio: %+v", dosOut.Decision)
+	}
+
+	t.Logf("[OK] DeepSync (2x idempotente), /tenders/items, /region/intelligence/rankings e /tenders/dossier validados E2E")
 }

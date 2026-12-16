@@ -157,6 +157,36 @@ export interface RegionalRankingsResponse {
   query_ms: number;
 }
 
+export interface OrganHistoryStats {
+  orgao_cnpj: string;
+  total_editais: number | string;
+  volume_estimado_total: number;
+  volume_homologado_total: number;
+  desconto_medio_pct: number;
+  amostras_desconto: number | string;
+  top_winners: CompetitorSummary[];
+}
+
+export interface DecisionVerdict {
+  verdict: "GO" | "AVALIAR" | "NO-GO";
+  score_total: number;
+  liquidity_score: number;
+  margin_score: number;
+  competition_score: number;
+  resumo: string;
+  fatores_positivos: string[];
+  riscos: string[];
+}
+
+export interface TenderDossierResponse {
+  tender: RegionalTenderRow;
+  items: EditalItemRow[];
+  fiscal_score?: FiscalScoreRow;
+  organ_history: OrganHistoryStats;
+  decision: DecisionVerdict;
+  query_ms: number;
+}
+
 export interface ExpiringContractRow {
   numero_controle_contrato: string;
   orgao_cnpj: string;
@@ -405,6 +435,11 @@ export const b2gApi = {
   tenderItems: (numeroControle: string) =>
     request<TenderItemsResponse>(
       `/api/v1/tenders/items?numero_controle=${encodeURIComponent(numeroControle)}`,
+    ),
+
+  tenderDossier: (numeroControle: string) =>
+    request<TenderDossierResponse>(
+      `/api/v1/tenders/dossier?numero_controle=${encodeURIComponent(numeroControle)}`,
     ),
 
   regionalRankings: (params?: {
