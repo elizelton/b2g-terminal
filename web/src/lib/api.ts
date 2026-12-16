@@ -66,9 +66,49 @@ export interface RegionalTenderRow {
   modalidade_nome: string;
   situacao_nome: string;
   objeto_compra: string;
+  nicho?: string;
+  nicho_label?: string;
   valor_total_estimado: number;
   valor_total_homologado: number;
   data_publicacao: string;
+}
+
+export interface NicheBreakdownItem {
+  slug: string;
+  label: string;
+  count: number;
+  volume_estimado: number;
+}
+
+export interface NicheDefinition {
+  slug: string;
+  label: string;
+  short_label: string;
+  description: string;
+  vertical_modules: string[];
+  keywords: string[];
+}
+
+export interface TaxonomyNichesResponse {
+  count: number;
+  niches: NicheDefinition[];
+}
+
+export interface TenantWorkspace {
+  tenant_id: string;
+  region_name: string;
+  uf: string;
+  ibge_codes: string[];
+  enabled_niches: string[];
+  is_default: boolean;
+  updated_at?: string;
+}
+
+export interface TenantWorkspaceInput {
+  region_name: string;
+  uf: string;
+  ibge_codes: string[];
+  enabled_niches: string[];
 }
 
 export interface ExpiringContractRow {
@@ -173,8 +213,11 @@ export interface CompetitorResponse {
 export interface RegionalTendersResponse {
   uf: string;
   codigo_ibge?: string;
+  ibges?: string[];
+  niches?: string[];
   q?: string;
   kpis: RegionalKPIs;
+  niche_breakdown?: NicheBreakdownItem[];
   tenders: RegionalTenderRow[];
   top_competitors: CompetitorSummary[];
   query_ms: number;
@@ -283,10 +326,30 @@ export const b2gApi = {
     me: () => request<{ user: AuthPrincipal }>("/api/v1/auth/me"),
   },
 
-  regionTenders: (params?: { uf?: string; ibge?: string; q?: string; limit?: number }) => {
+  taxonomyNiches: () => request<TaxonomyNichesResponse>("/api/v1/taxonomy/niches"),
+
+  getWorkspace: (tenantId: string) =>
+    request<TenantWorkspace>(`/api/v1/tenants/${encodeURIComponent(tenantId)}/workspace`),
+
+  putWorkspace: (tenantId: string, payload: TenantWorkspaceInput) =>
+    request<TenantWorkspace>(`/api/v1/tenants/${encodeURIComponent(tenantId)}/workspace`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+
+  regionTenders: (params?: {
+    uf?: string;
+    ibge?: string;
+    ibges?: string[];
+    niches?: string[];
+    q?: string;
+    limit?: number;
+  }) => {
     const qs = new URLSearchParams();
     if (params?.uf) qs.set("uf", params.uf);
     if (params?.ibge) qs.set("ibge", params.ibge);
+    if (params?.ibges && params.ibges.length > 0) qs.set("ibges", params.ibges.join(","));
+    if (params?.niches && params.niches.length > 0) qs.set("niches", params.niches.join(","));
     if (params?.q) qs.set("q", params.q);
     if (params?.limit) qs.set("limit", String(params.limit));
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
