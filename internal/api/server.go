@@ -80,6 +80,7 @@ func (s *Server) routes() {
 
 	// Inteligencia B2G (viewer, analyst, admin)
 	allRoles := []auth.Role{auth.RoleViewer, auth.RoleAnalyst, auth.RoleAdmin}
+	s.mux.Handle("GET /api/v1/taxonomy/niches", s.protect(http.HandlerFunc(s.handleListTaxonomyNiches), allRoles...))
 	s.mux.Handle("GET /api/v1/region/tenders", s.protect(http.HandlerFunc(s.handleRegionalTenders), allRoles...))
 	s.mux.Handle("GET /api/v1/prices/curve", s.protect(http.HandlerFunc(s.handlePriceCurve), allRoles...))
 	s.mux.Handle("GET /api/v1/competitors/{cnpj}", s.protect(http.HandlerFunc(s.handleCompetitor), allRoles...))
@@ -89,6 +90,10 @@ func (s *Server) routes() {
 
 	// Operacao comercial por tenant (RBAC + anti-IDOR)
 	writeRoles := []auth.Role{auth.RoleAnalyst, auth.RoleAdmin}
+	s.mux.Handle("GET /api/v1/tenants/{tenant_id}/workspace",
+		s.protectTenant("tenant_id", http.HandlerFunc(s.handleGetTenantWorkspace), allRoles...))
+	s.mux.Handle("PUT /api/v1/tenants/{tenant_id}/workspace",
+		s.protectTenant("tenant_id", http.HandlerFunc(s.handlePutTenantWorkspace), writeRoles...))
 	s.mux.Handle("POST /api/v1/tenants/{tenant_id}/catalog",
 		s.protectTenant("tenant_id", http.HandlerFunc(s.handleUpsertCatalog), writeRoles...))
 	s.mux.Handle("GET /api/v1/tenants/{tenant_id}/alerts",

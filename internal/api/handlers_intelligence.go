@@ -9,6 +9,7 @@ import (
 
 	"github.com/elizelton/b2g-terminal/internal/contracts"
 	"github.com/elizelton/b2g-terminal/internal/storage"
+	"github.com/elizelton/b2g-terminal/internal/taxonomy"
 )
 
 type PriceCurveResponse struct {
@@ -116,13 +117,16 @@ func (s *Server) handleOrganFiscal(w http.ResponseWriter, r *http.Request) {
 }
 
 type RegionalTendersResponse struct {
-	UF             string                      `json:"uf"`
-	CodigoIBGE     string                      `json:"codigo_ibge,omitempty"`
-	Query          string                      `json:"q,omitempty"`
-	KPIs           storage.RegionalKPIs        `json:"kpis"`
-	Tenders        []storage.RegionalTenderRow `json:"tenders"`
-	TopCompetitors []storage.CompetitorSummary `json:"top_competitors"`
-	QueryMS        float64                     `json:"query_ms"`
+	UF             string                       `json:"uf"`
+	CodigoIBGE     string                       `json:"codigo_ibge,omitempty"`
+	IBGECodes      []string                     `json:"ibges,omitempty"`
+	Niches         []string                     `json:"niches,omitempty"`
+	Query          string                       `json:"q,omitempty"`
+	KPIs           storage.RegionalKPIs         `json:"kpis"`
+	NicheBreakdown []storage.NicheBreakdownItem `json:"niche_breakdown"`
+	Tenders        []storage.RegionalTenderRow  `json:"tenders"`
+	TopCompetitors []storage.CompetitorSummary  `json:"top_competitors"`
+	QueryMS        float64                      `json:"query_ms"`
 }
 
 func (s *Server) handleRegionalTenders(w http.ResponseWriter, r *http.Request) {
@@ -130,7 +134,40 @@ func (s *Server) handleRegionalTenders(w http.ResponseWriter, r *http.Request) {
 	if uf == "" {
 		uf = "PR"
 	}
-	ibge := strings.TrimSpace(r.URL.Query().Get("ibge"))
+
+	rawIBGE := strings.TrimSpace(r.URL.Query().Get("ibge"))
+	rawIBGEs := strings.TrimSpace(r.URL.Query().Get("ibges"))
+	ibgeList := make([]string, 0)
+	if rawIBGE != "" {
+		ibgeList = append(ibgeList, rawIBGE)
+	}
+	if rawIBGEs != "" {
+		for _, part := range strings.Split(rawIBGEs, ",") {
+			if p := strings.TrimSpace(part); p != "" {
+				ibgeList = append(ibgeList, p)
+			}
+		}
+	}
+
+	rawNiche := strings.TrimSpace(r.URL.Query().Get("niche"))
+	rawNiches := strings.TrimSpace(r.URL.Query().Get("niches"))
+	nicheInput := make([]string, 0)
+	if rawNiche != "" {
+		nicheInput = append(nicheInput, rawNiche)
+	}
+	if rawNiches != "" {
+		for _, part := range strings.Split(rawNiches, ",") {
+			if p := strings.TrimSpace(part); p != "" {
+				nicheInput = append(nicheInput, p)
+			}
+		}
+	}
+	niches, err := taxonomy.NormalizeSlugs(nicheInput)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	limit := 25
 	if rawLim := strings.TrimSpace(r.URL.Query().Get("limit")); rawLim != "" {
@@ -140,7 +177,13 @@ func (s *Server) handleRegionalTenders(w http.ResponseWriter, r *http.Request) {
 	}
 
 	start := time.Now()
-	kpis, tenders, topComp, err := s.ch.QueryRegionalOverview(r.Context(), uf, ibge, q, limit)
+	res, err := s.ch.QueryRegionalOverview(r.Context(), storage.RegionalOverviewParams{
+		UF:        uf,
+		IBGECodes: ibgeList,
+		Search:    q,
+		Niches:    niches,
+		Limit:     limit,
+	})
 	elapsedMS := float64(time.Since(start).Microseconds()) / 1000.0
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -149,11 +192,14 @@ func (s *Server) handleRegionalTenders(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, RegionalTendersResponse{
 		UF:             uf,
-		CodigoIBGE:     ibge,
+		CodigoIBGE:     rawIBGE,
+		IBGECodes:      ibgeList,
+		Niches:         niches,
 		Query:          q,
-		KPIs:           kpis,
-		Tenders:        tenders,
-		TopCompetitors: topComp,
+		KPIs:           res.KPIs,
+		NicheBreakdown: res.NicheBreakdown,
+		Tenders:        res.Tenders,
+		TopCompetitors: res.TopCompetitors,
 		QueryMS:        elapsedMS,
 	})
 }

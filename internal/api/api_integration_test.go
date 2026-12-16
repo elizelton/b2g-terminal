@@ -333,3 +333,264 @@ func TestB2GAPI_AuthRBACAndTenantIsolation(t *testing.T) {
 
 	t.Logf("[OK] Auth Cookie HttpOnly + RBAC + Anti-IDOR validados E2E contra Postgres")
 }
+
+func TestTenantWorkspaceAndMultiIBGERadarIntegration(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+
+	// 1. Prepara Postgres (004_auth_rbac + 005_tenant_workspaces)
+	pg, err := storage.NewPostgresStore(ctx, "postgres://b2g:b2g_dev_pass@127.0.0.1:5432/b2g?sslmode=disable")
+	if err != nil {
+		t.Fatalf("conectar postgres: %v", err)
+	}
+	defer pg.Close()
+
+	for _, migPath := range []string{
+		"../../migrations/postgres/004_auth_rbac.sql",
+		"../../migrations/postgres/005_tenant_workspaces.sql",
+	} {
+		raw, err := os.ReadFile(migPath)
+		if err != nil {
+			t.Fatalf("ler %s: %v", migPath, err)
+		}
+		if err := pg.Exec(ctx, string(raw)); err != nil {
+			t.Fatalf("aplicar %s: %v", migPath, err)
+		}
+	}
+	if err := pg.Exec(ctx, "TRUNCATE TABLE tenant_workspaces, users, tenants CASCADE"); err != nil {
+		t.Fatalf("truncate auth/workspace tables: %v", err)
+	}
+
+	// 2. Prepara ClickHouse (001_pncp_contratacoes + 002_pncp_itens_resultados) com 3 municipios e 3 nichos
+	ch := storage.NewClickHouseStore("http://127.0.0.1:8123", "b2g", "b2g", "b2g_dev_pass")
+	for _, spec := range []struct {
+		table string
+		path  string
+	}{
+		{"pncp_contratacoes", "../../migrations/clickhouse/001_pncp_contratacoes.sql"},
+		{"pncp_itens_resultados", "../../migrations/clickhouse/002_pncp_itens_resultados.sql"},
+	} {
+		raw, err := os.ReadFile(spec.path)
+		if err != nil {
+			t.Fatalf("ler %s: %v", spec.path, err)
+		}
+		if _, err := ch.Exec(ctx, "DROP TABLE IF EXISTS "+spec.table); err != nil {
+			t.Fatalf("drop %s: %v", spec.table, err)
+		}
+		if _, err := ch.Exec(ctx, string(raw)); err != nil {
+			t.Fatalf("aplicar %s: %v", spec.path, err)
+		}
+	}
+
+	now := storage.FormatCHTime(time.Now().UTC())
+	err = ch.InsertContratacoesBatch(ctx, []storage.ContratacaoRow{
+		{
+			NumeroControlePNCP:   "pncp-pg-obras-1",
+			OrgaoCNPJ:            "76175884000187",
+			OrgaoRazaoSocial:     "MUNICIPIO DE PONTA GROSSA",
+			UF:                   "PR",
+			CodigoIBGE:           "4119905",
+			MunicipioNome:        "Ponta Grossa",
+			AnoCompra:            2026,
+			ModalidadeID:         6,
+			ModalidadeNome:       "Pregão - Eletrônico",
+			SituacaoNome:         "Divulgada no PNCP",
+			ObjetoCompra:         "Pavimentação asfáltica com pedra rachão e drenagem conforme tabela SINAPI",
+			ValorTotalEstimado:   1500000,
+			ValorTotalHomologado: 0,
+			DataPublicacao:       now,
+			IngestedAt:           now,
+		},
+		{
+			NumeroControlePNCP:   "pncp-castro-saude-2",
+			OrgaoCNPJ:            "77001311000108",
+			OrgaoRazaoSocial:     "MUNICIPIO DE CASTRO",
+			UF:                   "PR",
+			CodigoIBGE:           "4104907",
+			MunicipioNome:        "Castro",
+			AnoCompra:            2026,
+			ModalidadeID:         6,
+			ModalidadeNome:       "Pregão - Eletrônico",
+			SituacaoNome:         "Divulgada no PNCP",
+			ObjetoCompra:         "Aquisição de OPME e medicamentos hospitalares para UBS",
+			ValorTotalEstimado:   800000,
+			ValorTotalHomologado: 0,
+			DataPublicacao:       now,
+			IngestedAt:           now,
+		},
+		{
+			NumeroControlePNCP:   "pncp-cwb-frota-3",
+			OrgaoCNPJ:            "76417005000186",
+			OrgaoRazaoSocial:     "MUNICIPIO DE CURITIBA",
+			UF:                   "PR",
+			CodigoIBGE:           "4106902",
+			MunicipioNome:        "Curitiba",
+			AnoCompra:            2026,
+			ModalidadeID:         6,
+			ModalidadeNome:       "Pregão - Eletrônico",
+			SituacaoNome:         "Divulgada no PNCP",
+			ObjetoCompra:         "Locação de máquinas pesadas, retroescavadeira e fornecimento de óleo diesel",
+			ValorTotalEstimado:   2200000,
+			ValorTotalHomologado: 0,
+			DataPublicacao:       now,
+			IngestedAt:           now,
+		},
+	})
+	if err != nil {
+		t.Fatalf("inserir contratacoes clickhouse: %v", err)
+	}
+
+	// 3. Configura Auth + usuarios viewer e analyst no tenant-cg
+	if err := pg.EnsureTenant(ctx, "tenant-cg", "Campos Gerais Corp"); err != nil {
+		t.Fatalf("EnsureTenant: %v", err)
+	}
+	seedUser := func(id, email, password, name string, role auth.Role) {
+		hash, err := auth.HashPassword(password)
+		if err != nil {
+			t.Fatalf("HashPassword %s: %v", email, err)
+		}
+		if err := pg.UpsertUserByEmail(ctx, storage.UserRecord{
+			ID:           id,
+			TenantID:     "tenant-cg",
+			Email:        email,
+			PasswordHash: hash,
+			Name:         name,
+			Role:         string(role),
+			Active:       true,
+		}); err != nil {
+			t.Fatalf("UpsertUserByEmail %s: %v", email, err)
+		}
+	}
+	seedUser("usr-cg-viewer", "viewer@cg.io", "viewer-pass-1", "Viewer CG", auth.RoleViewer)
+	seedUser("usr-cg-analyst", "analyst@cg.io", "analyst-pass-1", "Analyst CG", auth.RoleAnalyst)
+
+	authSvc, err := auth.NewService(auth.Config{
+		Secret: "test-secret-workspace-m91-2026-32b!",
+		TTL:    time.Hour,
+	})
+	if err != nil {
+		t.Fatalf("NewService auth: %v", err)
+	}
+
+	ts := httptest.NewServer(api.NewServer(ch, pg, api.WithAuth(authSvc)))
+	defer ts.Close()
+
+	loginClient := func(email, password string) *http.Client {
+		jar, _ := cookiejar.New(nil)
+		c := &http.Client{Jar: jar}
+		r, err := c.Post(ts.URL+"/api/v1/auth/login", "application/json",
+			strings.NewReader(`{"email":"`+email+`","password":"`+password+`"}`))
+		if err != nil {
+			t.Fatalf("login %s: %v", email, err)
+		}
+		r.Body.Close()
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("login %s status=%d", email, r.StatusCode)
+		}
+		return c
+	}
+
+	viewerClient := loginClient("viewer@cg.io", "viewer-pass-1")
+	analystClient := loginClient("analyst@cg.io", "analyst-pass-1")
+
+	// 4. GET workspace antes de salvar -> default inteligente
+	wsGet1, err := viewerClient.Get(ts.URL + "/api/v1/tenants/tenant-cg/workspace")
+	if err != nil {
+		t.Fatalf("GET workspace default: %v", err)
+	}
+	defer wsGet1.Body.Close()
+	if wsGet1.StatusCode != http.StatusOK {
+		t.Fatalf("esperado 200 em GET workspace, obtido=%d", wsGet1.StatusCode)
+	}
+	var wsDef storage.TenantWorkspace
+	if err := json.NewDecoder(wsGet1.Body).Decode(&wsDef); err != nil {
+		t.Fatalf("decode default workspace: %v", err)
+	}
+	if !wsDef.IsDefault || len(wsDef.EnabledNiches) != 8 {
+		t.Fatalf("esperado workspace default com 8 nichos, obtido: %+v", wsDef)
+	}
+
+	// 5. Viewer tentando PUT workspace -> 403 RBAC
+	putBody := `{"region_name":"Campos Gerais Core","uf":"PR","ibge_codes":["4119905","4104907"],"enabled_niches":["obras_engenharia","saude"]}`
+	reqViewerPut, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/v1/tenants/tenant-cg/workspace", strings.NewReader(putBody))
+	reqViewerPut.Header.Set("Content-Type", "application/json")
+	respViewerPut, err := viewerClient.Do(reqViewerPut)
+	if err != nil {
+		t.Fatalf("viewer PUT workspace: %v", err)
+	}
+	respViewerPut.Body.Close()
+	if respViewerPut.StatusCode != http.StatusForbidden {
+		t.Fatalf("esperado 403 para viewer em PUT workspace, obtido=%d", respViewerPut.StatusCode)
+	}
+
+	// 6. Analyst tentando PUT em outro tenant -> 403 anti-IDOR
+	reqOtherPut, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/v1/tenants/tenant-outro/workspace", strings.NewReader(putBody))
+	reqOtherPut.Header.Set("Content-Type", "application/json")
+	respOtherPut, err := analystClient.Do(reqOtherPut)
+	if err != nil {
+		t.Fatalf("analyst PUT other tenant: %v", err)
+	}
+	respOtherPut.Body.Close()
+	if respOtherPut.StatusCode != http.StatusForbidden {
+		t.Fatalf("esperado 403 anti-IDOR para outro tenant, obtido=%d", respOtherPut.StatusCode)
+	}
+
+	// 7. Analyst salva workspace no proprio tenant -> 200 e persiste no Postgres
+	reqAnalystPut, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/v1/tenants/tenant-cg/workspace", strings.NewReader(putBody))
+	reqAnalystPut.Header.Set("Content-Type", "application/json")
+	respAnalystPut, err := analystClient.Do(reqAnalystPut)
+	if err != nil {
+		t.Fatalf("analyst PUT own workspace: %v", err)
+	}
+	defer respAnalystPut.Body.Close()
+	if respAnalystPut.StatusCode != http.StatusOK {
+		t.Fatalf("esperado 200 em PUT workspace, obtido=%d", respAnalystPut.StatusCode)
+	}
+	var wsSaved storage.TenantWorkspace
+	if err := json.NewDecoder(respAnalystPut.Body).Decode(&wsSaved); err != nil {
+		t.Fatalf("decode saved workspace: %v", err)
+	}
+	if wsSaved.IsDefault || wsSaved.RegionName != "Campos Gerais Core" || len(wsSaved.IBGECodes) != 2 || len(wsSaved.EnabledNiches) != 2 {
+		t.Fatalf("workspace salvo inesperado: %+v", wsSaved)
+	}
+
+	// 8. Consulta Radar com multi-IBGE (Ponta Grossa + Castro) e sem filtro de nicho -> exclui Curitiba
+	radResp, err := analystClient.Get(ts.URL + "/api/v1/region/tenders?uf=PR&ibges=4119905,4104907")
+	if err != nil {
+		t.Fatalf("GET regional multi-ibge: %v", err)
+	}
+	defer radResp.Body.Close()
+	if radResp.StatusCode != http.StatusOK {
+		t.Fatalf("esperado 200 em regional multi-ibge, obtido=%d", radResp.StatusCode)
+	}
+	var rad api.RegionalTendersResponse
+	if err := json.NewDecoder(radResp.Body).Decode(&rad); err != nil {
+		t.Fatalf("decode regional response: %v", err)
+	}
+	if rad.KPIs.TotalEditais != 2 || len(rad.Tenders) != 2 || len(rad.NicheBreakdown) != 2 {
+		t.Fatalf("esperado 2 editais e 2 nichos em Ponta Grossa+Castro, obtido: kpis=%+v tenders=%d breakdown=%+v",
+			rad.KPIs, len(rad.Tenders), rad.NicheBreakdown)
+	}
+	if rad.Tenders[0].Nicho != "obras_engenharia" || rad.Tenders[1].Nicho != "saude" {
+		t.Fatalf("classificacao de nicho inesperada: [0]=%s [1]=%s", rad.Tenders[0].Nicho, rad.Tenders[1].Nicho)
+	}
+
+	// 9. Consulta Radar filtrando tambem por nicho=obras_engenharia -> 1 edital, breakdown ainda mostra os 2 da regiao
+	radNicheResp, err := analystClient.Get(ts.URL + "/api/v1/region/tenders?uf=PR&ibges=4119905,4104907&niches=obras_engenharia")
+	if err != nil {
+		t.Fatalf("GET regional multi-ibge+niche: %v", err)
+	}
+	defer radNicheResp.Body.Close()
+	var radNiche api.RegionalTendersResponse
+	if err := json.NewDecoder(radNicheResp.Body).Decode(&radNiche); err != nil {
+		t.Fatalf("decode regional niche response: %v", err)
+	}
+	if radNiche.KPIs.TotalEditais != 1 || len(radNiche.Tenders) != 1 || radNiche.Tenders[0].Nicho != "obras_engenharia" {
+		t.Fatalf("filtro de nicho inesperado: kpis=%+v tenders=%+v", radNiche.KPIs, radNiche.Tenders)
+	}
+	if len(radNiche.NicheBreakdown) != 2 {
+		t.Fatalf("esperado niche_breakdown com os 2 nichos da macrorregiao, obtido=%+v", radNiche.NicheBreakdown)
+	}
+
+	t.Logf("[OK] Workspace Postgres (RBAC + anti-IDOR) e Radar Multi-IBGE + Nichos validados E2E")
+}
