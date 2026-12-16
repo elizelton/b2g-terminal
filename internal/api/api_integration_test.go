@@ -349,6 +349,7 @@ func TestTenantWorkspaceAndMultiIBGERadarIntegration(t *testing.T) {
 	for _, migPath := range []string{
 		"../../migrations/postgres/004_auth_rbac.sql",
 		"../../migrations/postgres/005_tenant_workspaces.sql",
+		"../../migrations/postgres/006_tender_decisions.sql",
 	} {
 		raw, err := os.ReadFile(migPath)
 		if err != nil {
@@ -358,8 +359,8 @@ func TestTenantWorkspaceAndMultiIBGERadarIntegration(t *testing.T) {
 			t.Fatalf("aplicar %s: %v", migPath, err)
 		}
 	}
-	if err := pg.Exec(ctx, "TRUNCATE TABLE tenant_workspaces, users, tenants CASCADE"); err != nil {
-		t.Fatalf("truncate auth/workspace tables: %v", err)
+	if err := pg.Exec(ctx, "TRUNCATE TABLE tenant_tender_decisions, tenant_workspaces, users, tenants CASCADE"); err != nil {
+		t.Fatalf("truncate auth/workspace/decisions tables: %v", err)
 	}
 
 	// 2. Prepara ClickHouse (001_pncp_contratacoes + 002_pncp_itens_resultados) com 3 municipios e 3 nichos
@@ -599,7 +600,49 @@ func TestTenantWorkspaceAndMultiIBGERadarIntegration(t *testing.T) {
 		t.Fatalf("esperado niche_breakdown com os 2 nichos da macrorregiao, obtido=%+v", radNiche.NicheBreakdown)
 	}
 
-	t.Logf("[OK] Workspace Postgres (RBAC + anti-IDOR) e Radar Multi-IBGE + Nichos validados E2E")
+	// 10. Esteira de Decisao da Equipe (Postgres + RBAC + anti-IDOR)
+	decBody := `{"numero_controle_pncp":"pncp-pg-obras-1","status":"bidding","target_bid_value":1380000,"notes":"Margem validada via SINAPI"}`
+	reqViewerDec, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/v1/tenants/tenant-cg/decisions", strings.NewReader(decBody))
+	reqViewerDec.Header.Set("Content-Type", "application/json")
+	respViewerDec, _ := viewerClient.Do(reqViewerDec)
+	respViewerDec.Body.Close()
+	if respViewerDec.StatusCode != http.StatusForbidden {
+		t.Fatalf("esperado 403 para viewer em PUT decisions, obtido=%d", respViewerDec.StatusCode)
+	}
+
+	reqOtherDec, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/v1/tenants/tenant-outro/decisions", strings.NewReader(decBody))
+	reqOtherDec.Header.Set("Content-Type", "application/json")
+	respOtherDec, _ := analystClient.Do(reqOtherDec)
+	respOtherDec.Body.Close()
+	if respOtherDec.StatusCode != http.StatusForbidden {
+		t.Fatalf("esperado 403 anti-IDOR em PUT decisions de outro tenant, obtido=%d", respOtherDec.StatusCode)
+	}
+
+	reqAnalystDec, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/v1/tenants/tenant-cg/decisions", strings.NewReader(decBody))
+	reqAnalystDec.Header.Set("Content-Type", "application/json")
+	respAnalystDec, err := analystClient.Do(reqAnalystDec)
+	if err != nil {
+		t.Fatalf("analyst PUT decision: %v", err)
+	}
+	defer respAnalystDec.Body.Close()
+	if respAnalystDec.StatusCode != http.StatusOK {
+		t.Fatalf("esperado 200 em PUT decision, obtido=%d", respAnalystDec.StatusCode)
+	}
+
+	listDecResp, err := viewerClient.Get(ts.URL + "/api/v1/tenants/tenant-cg/decisions?status=bidding")
+	if err != nil {
+		t.Fatalf("viewer GET decisions: %v", err)
+	}
+	defer listDecResp.Body.Close()
+	var listDec api.ListDecisionsResponse
+	if err := json.NewDecoder(listDecResp.Body).Decode(&listDec); err != nil {
+		t.Fatalf("decode decisions: %v", err)
+	}
+	if listDec.Count != 1 || listDec.Decisions[0].Status != "bidding" || listDec.Decisions[0].UpdatedBy != "analyst@cg.io" {
+		t.Fatalf("esteira de decisoes inesperada: %+v", listDec)
+	}
+
+	t.Logf("[OK] Workspace Postgres, Esteira de Decisoes (RBAC + anti-IDOR) e Radar Multi-IBGE + Nichos validados E2E")
 }
 
 func TestDeepSyncEditalItemsAndRankingsIntegration(t *testing.T) {
