@@ -10,6 +10,7 @@ import {
   ArrowRight,
   ArrowUpRight,
   Ban,
+  Banknote,
   Bookmark,
   Building2,
   Calculator,
@@ -178,8 +179,21 @@ function getProximityBadgeMeta(
   return null;
 }
 
-function EditalAuditCard({ numeroControle }: { numeroControle: string }) {
-  const [audit, setAudit] = useState<EditalAuditResult | null>(null);
+function paymentExecutionBadgeVariant(pct: number): "positive" | "warning" | "critical" {
+  if (pct >= 95) return "positive";
+  if (pct >= 85) return "warning";
+  return "critical";
+}
+
+function EditalAuditCard({
+  numeroControle,
+  audit,
+  onAuditChange,
+}: {
+  numeroControle: string;
+  audit: EditalAuditResult | null;
+  onAuditChange: (audit: EditalAuditResult | null) => void;
+}) {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
@@ -189,7 +203,6 @@ function EditalAuditCard({ numeroControle }: { numeroControle: string }) {
   useEffect(() => {
     requestSeqRef.current += 1;
     lastRefreshRef.current = false;
-    setAudit(null);
     setLoading(false);
     setErrorMsg(null);
     setExpandedKeys({});
@@ -204,7 +217,7 @@ function EditalAuditCard({ numeroControle }: { numeroControle: string }) {
     try {
       const res = await b2gApi.tenderAudit(numeroControle, refresh);
       if (seq !== requestSeqRef.current) return;
-      setAudit(res);
+      onAuditChange(res);
       setExpandedKeys({});
     } catch (err) {
       if (seq !== requestSeqRef.current) return;
@@ -432,6 +445,7 @@ export function TenderAnalyzer() {
   const tenderId = (searchParams.get("id") || "").trim();
   const [step, setStep] = useState<StepId>(1);
   const [itemSearch, setItemSearch] = useState("");
+  const [editalAudit, setEditalAudit] = useState<EditalAuditResult | null>(null);
 
   // Simulador embutido (Etapa 3)
   const [costPct, setCostPct] = useState<number>(74);
@@ -479,6 +493,7 @@ export function TenderAnalyzer() {
   useEffect(() => {
     setStep(1);
     setItemSearch("");
+    setEditalAudit(null);
     setCustomCostText("");
     setSavedNotice("");
   }, [tenderId]);
@@ -643,10 +658,42 @@ export function TenderAnalyzer() {
   }
 
   const dossier = dossierQuery.data;
-  const { tender, items, fiscal_score: fiscal, organ_history: hist, decision } = dossier;
+  const {
+    tender,
+    items,
+    fiscal_score: fiscal,
+    payment_execution: paymentExec,
+    organ_history: hist,
+    decision,
+  } = dossier;
   const pncpUrl = buildPNCPUrl(tender.numero_controle_pncp);
   const paymentHealth = translatePaymentHealth(fiscal?.score, fiscal?.capag_nota);
   const verdictMeta = translateVerdict(decision.verdict);
+  const prazoPagamentoFinding = editalAudit?.findings.find(
+    (f) => f.key === "prazo_pagamento" && f.found === true,
+  );
+  const prazoPagamentoText =
+    prazoPagamentoFinding?.highlight?.trim() || prazoPagamentoFinding?.snippet?.trim() || "";
+  const prazoEditalMicroBlock = prazoPagamentoFinding ? (
+    <div className="rounded-md border border-border-default bg-canvas p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-text-muted">
+          <FileText size={13} strokeWidth={1.5} className="text-action" />
+          Prazo previsto no Edital
+        </span>
+        {prazoPagamentoFinding.page ? (
+          <Badge variant="neutral" className="font-mono-num">
+            p. {prazoPagamentoFinding.page}
+          </Badge>
+        ) : null}
+      </div>
+      {prazoPagamentoText ? (
+        <p className="mt-1.5 line-clamp-3 text-[12px] leading-relaxed text-text-secondary">
+          {prazoPagamentoText}
+        </p>
+      ) : null}
+    </div>
+  ) : null;
 
   // Filtro local de itens (Etapa 1)
   const filteredItems = itemSearch.trim()
@@ -781,7 +828,12 @@ export function TenderAnalyzer() {
       {/* ETAPA 1: Escopo & Itens */}
       {step === 1 ? (
         <div className="flex flex-col gap-4">
-          <EditalAuditCard key={tenderId} numeroControle={tender.numero_controle_pncp} />
+          <EditalAuditCard
+            key={tenderId}
+            numeroControle={tender.numero_controle_pncp}
+            audit={editalAudit}
+            onAuditChange={setEditalAudit}
+          />
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
             <Card className="lg:col-span-5">
@@ -922,111 +974,198 @@ export function TenderAnalyzer() {
 
       {/* ETAPA 2: Capacidade de Pagamento */}
       {step === 2 ? (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <Card className="lg:col-span-7">
-            <CardHeader className="border-b border-border-default pb-3">
-              <CardTitle className="flex items-center gap-2 text-[14px]">
-                <ShieldCheck size={15} strokeWidth={1.5} className="text-action" />
-                Esse órgão paga em dia?
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-4 pt-4">
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-default bg-canvas p-4">
-                <div>
-                  <Badge variant={paymentHealth.variant}>{paymentHealth.title}</Badge>
-                  <p className="mt-2 max-w-xl text-[13px] leading-relaxed text-text-secondary">
-                    {paymentHealth.summary}
-                  </p>
+        <div className="flex flex-col gap-4">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            <Card className="lg:col-span-7">
+              <CardHeader className="border-b border-border-default pb-3">
+                <CardTitle className="flex items-center gap-2 text-[14px]">
+                  <ShieldCheck size={15} strokeWidth={1.5} className="text-action" />
+                  Esse órgão paga em dia?
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-4 pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-default bg-canvas p-4">
+                  <div>
+                    <Badge variant={paymentHealth.variant}>{paymentHealth.title}</Badge>
+                    <p className="mt-2 max-w-xl text-[13px] leading-relaxed text-text-secondary">
+                      {paymentHealth.summary}
+                    </p>
+                  </div>
+                  {fiscal ? (
+                    <div className="text-right">
+                      <span className="text-[10px] uppercase tracking-wider text-text-muted">
+                        Índice de Liquidez
+                      </span>
+                      <div className="font-mono-num text-3xl font-semibold text-text-primary">
+                        {fiscal.score.toFixed(0)}
+                        <span className="text-sm text-text-muted">/100</span>
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
+
                 {fiscal ? (
-                  <div className="text-right">
-                    <span className="text-[10px] uppercase tracking-wider text-text-muted">
-                      Índice de Liquidez
-                    </span>
-                    <div className="font-mono-num text-3xl font-semibold text-text-primary">
-                      {fiscal.score.toFixed(0)}
-                      <span className="text-sm text-text-muted">/100</span>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div className="rounded-md border border-border-default bg-canvas p-3">
+                      <span className="text-[11px] text-text-muted">
+                        Nota do Tesouro (CAPAG)
+                      </span>
+                      <div className="mt-1 font-mono-num text-lg font-semibold text-text-primary">
+                        {fiscal.capag_nota || "—"}
+                      </div>
+                      <p className="mt-1 text-[11px] text-text-muted">
+                        A/B indica boa capacidade de pagamento oficial.
+                      </p>
+                    </div>
+                    <div className="rounded-md border border-border-default bg-canvas p-3">
+                      <span className="text-[11px] text-text-muted">
+                        Contas a Pagar vs. Receita
+                      </span>
+                      <div className="mt-1 font-mono-num text-lg font-semibold text-text-primary">
+                        {fiscal.rap_sobre_rcl_pct !== undefined
+                          ? formatPercent(fiscal.rap_sobre_rcl_pct)
+                          : "—"}
+                      </div>
+                      <p className="mt-1 text-[11px] text-text-muted">
+                        Quanto menor, menor o acúmulo de contas atrasadas.
+                      </p>
+                    </div>
+                    <div className="rounded-md border border-border-default bg-canvas p-3">
+                      <span className="text-[11px] text-text-muted">Folga em Caixa</span>
+                      <div className="mt-1 font-mono-num text-lg font-semibold text-text-primary">
+                        {fiscal.cobertura_caixa !== undefined
+                          ? `${fiscal.cobertura_caixa.toFixed(2)}x`
+                          : "—"}
+                      </div>
+                      <p className="mt-1 text-[11px] text-text-muted">
+                        Acima de 1,0x significa caixa cobre obrigações imediatas.
+                      </p>
                     </div>
                   </div>
                 ) : null}
-              </div>
 
-              {fiscal ? (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <div className="rounded-md border border-border-default bg-canvas p-3">
-                    <span className="text-[11px] text-text-muted">
-                      Nota do Tesouro (CAPAG)
+                {!paymentExec ? prazoEditalMicroBlock : null}
+              </CardContent>
+            </Card>
+
+            <Card className="lg:col-span-5">
+              <CardHeader className="border-b border-border-default pb-3">
+                <CardTitle className="flex items-center gap-2 text-[14px]">
+                  <Landmark size={15} strokeWidth={1.5} className="text-action" />
+                  Perfil do Comprador
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-3 pt-4 text-[13px]">
+                <div className="flex justify-between border-b border-border-default/60 pb-2">
+                  <span className="text-text-muted">Órgão</span>
+                  <span className="text-right font-medium text-text-primary">
+                    {tender.orgao_razao_social}
+                  </span>
+                </div>
+                <div className="flex justify-between border-b border-border-default/60 pb-2">
+                  <span className="text-text-muted">CNPJ</span>
+                  <span className="font-mono-num text-text-primary">
+                    {formatCNPJ(tender.orgao_cnpj)}
+                  </span>
+                </div>
+                <div className="flex justify-between border-b border-border-default/60 pb-2">
+                  <span className="text-text-muted">Editais recentes capturados</span>
+                  <span className="font-mono-num font-medium text-text-primary">
+                    {formatInteger(Number(hist.total_editais))}
+                  </span>
+                </div>
+                <div className="flex justify-between pb-1">
+                  <span className="text-text-muted">Volume total comprado</span>
+                  <span className="font-mono-num font-medium text-text-primary">
+                    {formatCompactBRL(hist.volume_estimado_total)}
+                  </span>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+
+          {paymentExec ? (
+            <Card>
+              <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 border-b border-border-default pb-3">
+                <CardTitle className="flex items-center gap-2 text-[14px]">
+                  <Banknote size={15} strokeWidth={1.5} className="text-action" />
+                  Execução Real de Pagamentos (SICONFI RREO)
+                </CardTitle>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono-num text-[11px] text-text-muted">
+                    {paymentExec.ano} · {paymentExec.bimestre}º Bimestre
+                  </span>
+                  <Badge variant={paymentExecutionBadgeVariant(paymentExec.pct_pago_sobre_liquidado)}>
+                    {paymentExec.status_label}
+                  </Badge>
+                </div>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-4 pt-4">
+                <div className="flex flex-col gap-2">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <div className="flex items-baseline gap-2">
+                      <span className="font-mono-num text-2xl font-semibold leading-none tracking-[-0.02em] text-text-primary">
+                        {paymentExec.pct_pago_sobre_liquidado.toFixed(1)}%
+                      </span>
+                      <span className="text-[12px] text-text-secondary">
+                        das notas liquidadas pagas
+                      </span>
+                    </div>
+                    <span className="font-mono-num text-[11px] text-text-muted">
+                      {paymentExec.ano} · {paymentExec.bimestre}º Bimestre
                     </span>
-                    <div className="mt-1 font-mono-num text-lg font-semibold text-text-primary">
-                      {fiscal.capag_nota || "—"}
-                    </div>
-                    <p className="mt-1 text-[11px] text-text-muted">
-                      A/B indica boa capacidade de pagamento oficial.
-                    </p>
                   </div>
-                  <div className="rounded-md border border-border-default bg-canvas p-3">
-                    <span className="text-[11px] text-text-muted">
-                      Contas a Pagar vs. Receita
-                    </span>
-                    <div className="mt-1 font-mono-num text-lg font-semibold text-text-primary">
-                      {fiscal.rap_sobre_rcl_pct !== undefined
-                        ? formatPercent(fiscal.rap_sobre_rcl_pct)
-                        : "—"}
-                    </div>
-                    <p className="mt-1 text-[11px] text-text-muted">
-                      Quanto menor, menor o acúmulo de contas atrasadas.
-                    </p>
-                  </div>
-                  <div className="rounded-md border border-border-default bg-canvas p-3">
-                    <span className="text-[11px] text-text-muted">Folga em Caixa</span>
-                    <div className="mt-1 font-mono-num text-lg font-semibold text-text-primary">
-                      {fiscal.cobertura_caixa !== undefined
-                        ? `${fiscal.cobertura_caixa.toFixed(2)}x`
-                        : "—"}
-                    </div>
-                    <p className="mt-1 text-[11px] text-text-muted">
-                      Acima de 1,0x significa caixa cobre obrigações imediatas.
-                    </p>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-subtle">
+                    <div
+                      className={cn(
+                        "h-full rounded-full transition-all",
+                        paymentExec.pct_pago_sobre_liquidado >= 95
+                          ? "bg-positive"
+                          : paymentExec.pct_pago_sobre_liquidado >= 85
+                            ? "bg-warning"
+                            : "bg-critical",
+                      )}
+                      style={{
+                        width: `${Math.max(0, Math.min(100, paymentExec.pct_pago_sobre_liquidado))}%`,
+                      }}
+                    />
                   </div>
                 </div>
-              ) : null}
-            </CardContent>
-          </Card>
 
-          <Card className="lg:col-span-5">
-            <CardHeader className="border-b border-border-default pb-3">
-              <CardTitle className="flex items-center gap-2 text-[14px]">
-                <Landmark size={15} strokeWidth={1.5} className="text-action" />
-                Perfil do Comprador
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-3 pt-4 text-[13px]">
-              <div className="flex justify-between border-b border-border-default/60 pb-2">
-                <span className="text-text-muted">Órgão</span>
-                <span className="text-right font-medium text-text-primary">
-                  {tender.orgao_razao_social}
-                </span>
-              </div>
-              <div className="flex justify-between border-b border-border-default/60 pb-2">
-                <span className="text-text-muted">CNPJ</span>
-                <span className="font-mono-num text-text-primary">
-                  {formatCNPJ(tender.orgao_cnpj)}
-                </span>
-              </div>
-              <div className="flex justify-between border-b border-border-default/60 pb-2">
-                <span className="text-text-muted">Editais recentes capturados</span>
-                <span className="font-mono-num font-medium text-text-primary">
-                  {formatInteger(Number(hist.total_editais))}
-                </span>
-              </div>
-              <div className="flex justify-between pb-1">
-                <span className="text-text-muted">Volume total comprado</span>
-                <span className="font-mono-num font-medium text-text-primary">
-                  {formatCompactBRL(hist.volume_estimado_total)}
-                </span>
-              </div>
-            </CardContent>
-          </Card>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="rounded-md border border-border-default bg-canvas p-3">
+                    <span className="text-[11px] text-text-muted">Empenhado</span>
+                    <div
+                      className="mt-1 font-mono-num text-base font-semibold text-text-primary"
+                      title={formatBRL(paymentExec.despesas_empenhadas)}
+                    >
+                      {formatCompactBRL(paymentExec.despesas_empenhadas)}
+                    </div>
+                  </div>
+                  <div className="rounded-md border border-border-default bg-canvas p-3">
+                    <span className="text-[11px] text-text-muted">Liquidado</span>
+                    <div
+                      className="mt-1 font-mono-num text-base font-semibold text-text-primary"
+                      title={formatBRL(paymentExec.despesas_liquidadas)}
+                    >
+                      {formatCompactBRL(paymentExec.despesas_liquidadas)}
+                    </div>
+                  </div>
+                  <div className="rounded-md border border-border-default bg-canvas p-3">
+                    <span className="text-[11px] text-text-muted">Pago</span>
+                    <div
+                      className="mt-1 font-mono-num text-base font-semibold text-text-primary"
+                      title={formatBRL(paymentExec.despesas_pagas)}
+                    >
+                      {formatCompactBRL(paymentExec.despesas_pagas)}
+                    </div>
+                  </div>
+                </div>
+
+                {prazoEditalMicroBlock}
+              </CardContent>
+            </Card>
+          ) : null}
         </div>
       ) : null}
 

@@ -47,6 +47,20 @@ function paymentLabel(score?: number) {
   return { text: "Risco alto de atraso", variant: "critical" as const };
 }
 
+function paymentRateMeta(pct?: number, label?: string) {
+  if (typeof pct !== "number") {
+    return { text: "Sem dado RREO", variant: "neutral" as const };
+  }
+  const variant =
+    pct >= 95 ? ("positive" as const) : pct >= 85 ? ("warning" as const) : ("critical" as const);
+  const resolvedLabel =
+    label || (pct >= 95 ? "Pagamento em dia" : pct >= 85 ? "Atenção ao fluxo" : "Risco de retenção");
+  return {
+    text: `${pct.toFixed(1)}% · ${resolvedLabel}`,
+    variant,
+  };
+}
+
 function verdictLabel(v: "GO" | "AVALIAR" | "NO-GO") {
   if (v === "GO") return { text: "Recomendado entrar", variant: "positive" as const };
   if (v === "AVALIAR") return { text: "Avaliar com cuidado", variant: "warning" as const };
@@ -320,6 +334,7 @@ export function TenderComparator() {
             const isBestMargin = hl.best_margin === nc;
             const isLowComp = hl.lowest_competition === nc;
             const pay = paymentLabel(item.fiscal_score?.score);
+            const realPay = paymentRateMeta(item.payment_rate_pct, item.payment_rate_label);
             const verd = verdictLabel(item.decision.verdict);
 
             return (
@@ -407,6 +422,12 @@ export function TenderComparator() {
                       ) : null}
                       <Badge variant={pay.variant}>{pay.text}</Badge>
                     </div>
+                  </div>
+
+                  {/* Critério 3b: Pagamento Real (SICONFI) */}
+                  <div className="flex items-center justify-between border-b border-border-default/60 pb-2">
+                    <span className="text-text-muted">Pagamento Real (SICONFI)</span>
+                    <Badge variant={realPay.variant}>{realPay.text}</Badge>
                   </div>
 
                   {/* Critério 4: Valor & Itens */}

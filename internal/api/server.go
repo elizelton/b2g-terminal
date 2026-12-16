@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"embed"
 	"net/http"
 	"os"
@@ -9,7 +10,9 @@ import (
 	"time"
 
 	"github.com/elizelton/b2g-terminal/internal/auth"
+	"github.com/elizelton/b2g-terminal/internal/contracts"
 	"github.com/elizelton/b2g-terminal/internal/enrichment"
+	"github.com/elizelton/b2g-terminal/internal/fiscal"
 	"github.com/elizelton/b2g-terminal/internal/pncp"
 	"github.com/elizelton/b2g-terminal/internal/storage"
 )
@@ -25,6 +28,7 @@ type Server struct {
 	pncpClient *pncp.Client
 	cnpjClient *enrichment.CNPJClient
 	ceisClient *enrichment.CEISClient
+	rreoClient *fiscal.RREOPaymentClient
 	webDistDir string
 	mux        *http.ServeMux
 	handler    http.Handler
@@ -68,12 +72,20 @@ func WithCEISClient(c *enrichment.CEISClient) Option {
 	}
 }
 
+// WithRREOClient injeta um cliente SICONFI RREO customizado (ex.: stub HTTP em testes).
+func WithRREOClient(c *fiscal.RREOPaymentClient) Option {
+	return func(s *Server) {
+		s.rreoClient = c
+	}
+}
+
 func NewServer(ch *storage.ClickHouseStore, pg *storage.PostgresStore, opts ...Option) *Server {
 	s := &Server{
 		ch:         ch,
 		pg:         pg,
 		cnpjClient: enrichment.NewCNPJClient(),
 		ceisClient: enrichment.NewCEISClient(),
+		rreoClient: fiscal.NewRREOPaymentClient(),
 		mux:        http.NewServeMux(),
 	}
 	for _, opt := range opts {
@@ -225,4 +237,64 @@ func (s *Server) serveStaticExport(w http.ResponseWriter, r *http.Request) {
 
 	// Fallback SPA para index.html do static export
 	http.ServeFile(w, r, filepath.Join(s.webDistDir, "index.html"))
+}
+
+const (
+	paymentRateCacheTTL = 15 * 24 * time.Hour
+	paymentRateTimeout  = 3500 * time.Millisecond
+)
+
+func (s *Server) resolvePaymentRate(ctx context.Context, codigoIBGE string) *fiscal.PaymentExecutionRate {
+	raw := strings.TrimSpace(codigoIBGE)
+	if raw == "" || raw == "0000000" {
+		return nil
+	}
+	ibge, err := contracts.NormalizeCodigoIBGE(raw)
+	if err != nil || ibge == "0000000" {
+		return nil
+	}
+
+	resolveCtx, cancel := context.WithTimeout(ctx, paymentRateTimeout)
+	defer cancel()
+
+	if s.pg != nil {
+		if rec, err := s.pg.GetPaymentRate(resolveCtx, ibge); err == nil && rec != nil {
+			if time.Since(rec.FetchedAt) < paymentRateCacheTTL {
+				return &fiscal.PaymentExecutionRate{
+					CodigoIBGE:            strings.TrimSpace(rec.CodigoIBGE),
+					Ano:                   rec.Ano,
+					Bimestre:              rec.Bimestre,
+					DespesasEmpenhadas:    rec.DespesasEmpenhadas,
+					DespesasLiquidadas:    rec.DespesasLiquidadas,
+					DespesasPagas:         rec.DespesasPagas,
+					PctPagoSobreLiquidado: rec.PctPagoSobreLiquidado,
+					StatusLabel:           fiscal.ClassifyPaymentRate(rec.PctPagoSobreLiquidado),
+				}
+			}
+		}
+	}
+
+	if s.rreoClient == nil {
+		return nil
+	}
+
+	rate, err := s.rreoClient.FetchLatestPaymentRate(resolveCtx, ibge, time.Now())
+	if err != nil {
+		return nil
+	}
+
+	if s.pg != nil {
+		_ = s.pg.UpsertPaymentRate(resolveCtx, storage.PaymentRateRecord{
+			CodigoIBGE:            rate.CodigoIBGE,
+			Ano:                   rate.Ano,
+			Bimestre:              rate.Bimestre,
+			DespesasEmpenhadas:    rate.DespesasEmpenhadas,
+			DespesasLiquidadas:    rate.DespesasLiquidadas,
+			DespesasPagas:         rate.DespesasPagas,
+			PctPagoSobreLiquidado: rate.PctPagoSobreLiquidado,
+			FetchedAt:             time.Now().UTC(),
+		})
+	}
+
+	return &rate
 }

@@ -352,6 +352,7 @@ func TestTenantWorkspaceAndMultiIBGERadarIntegration(t *testing.T) {
 		"../../migrations/postgres/006_tender_decisions.sql",
 		"../../migrations/postgres/007_edital_audits.sql",
 		"../../migrations/postgres/008_supplier_profiles.sql",
+		"../../migrations/postgres/009_siconfi_payment_rates.sql",
 	} {
 		raw, err := os.ReadFile(migPath)
 		if err != nil {
@@ -686,6 +687,7 @@ func TestDeepSyncEditalItemsAndRankingsIntegration(t *testing.T) {
 	for _, migPath := range []string{
 		"../../migrations/postgres/004_auth_rbac.sql",
 		"../../migrations/postgres/008_supplier_profiles.sql",
+		"../../migrations/postgres/009_siconfi_payment_rates.sql",
 	} {
 		raw, err := os.ReadFile(migPath)
 		if err != nil {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/elizelton/b2g-terminal/internal/auth"
 	"github.com/elizelton/b2g-terminal/internal/enrichment"
+	"github.com/elizelton/b2g-terminal/internal/fiscal"
 	"github.com/elizelton/b2g-terminal/internal/pncp"
 	"github.com/elizelton/b2g-terminal/internal/storage"
 )
@@ -659,5 +660,48 @@ func TestApplyEnrichmentToVerdict_CEISSanction(t *testing.T) {
 	want := "Espaço competitivo aberto: concorrente habitual (CONCORRENTE IMPEDIDO LTDA) consta como impedido no CEIS (CGU)"
 	if verdict.FatoresPositivos[0] != want {
 		t.Fatalf("fator positivo CEIS inesperado:\nobtido: %q\ndesejado: %q", verdict.FatoresPositivos[0], want)
+	}
+}
+
+func TestResolvePaymentRate_BestEffortAndValidation(t *testing.T) {
+	rreoSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/extrato_entregas":
+			_, _ = w.Write([]byte(`{"items":[{"exercicio":2026,"periodo":4,"periodicidade":"B","entregavel":"RREO"}]}`))
+		case "/rreo":
+			if r.URL.Query().Get("id_ente") == "3550308" {
+				_, _ = w.Write([]byte(`{
+					"items": [
+						{"conta":"TOTAL DAS DESPESAS","coluna":"DESPESAS EMPENHADAS ATÉ O BIMESTRE","valor":1000},
+						{"conta":"TOTAL DAS DESPESAS","coluna":"DESPESAS LIQUIDADAS ATÉ O BIMESTRE","valor":1000},
+						{"conta":"TOTAL DAS DESPESAS","coluna":"DESPESAS PAGAS ATÉ O BIMESTRE","valor":965}
+					]
+				}`))
+				return
+			}
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer rreoSrv.Close()
+
+	srv := NewServer(nil, nil, WithRREOClient(fiscal.NewRREOPaymentClientWithBase(rreoSrv.URL, rreoSrv.Client())))
+
+	if got := srv.resolvePaymentRate(context.Background(), ""); got != nil {
+		t.Fatalf("esperado nil para IBGE vazio, obtido: %+v", got)
+	}
+	if got := srv.resolvePaymentRate(context.Background(), "0000000"); got != nil {
+		t.Fatalf("esperado nil para IBGE 0000000, obtido: %+v", got)
+	}
+	if got := srv.resolvePaymentRate(context.Background(), "4119905"); got != nil {
+		t.Fatalf("esperado nil em falha SICONFI (best-effort), obtido: %+v", got)
+	}
+
+	got := srv.resolvePaymentRate(context.Background(), "3550308")
+	if got == nil {
+		t.Fatal("esperado PaymentExecutionRate nao nulo para 3550308")
+	}
+	if got.PctPagoSobreLiquidado != 96.5 || got.StatusLabel != "Pagamento em dia" || got.Bimestre != 4 {
+		t.Fatalf("resultado inesperado: %+v", got)
 	}
 }

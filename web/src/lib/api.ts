@@ -237,10 +237,22 @@ export interface SharedPartnerAlert {
   cnpjs: string[];
 }
 
+export interface PaymentExecutionRate {
+  codigo_ibge: string;
+  ano: number;
+  bimestre: number;
+  despesas_empenhadas: number;
+  despesas_liquidadas: number;
+  despesas_pagas: number;
+  pct_pago_sobre_liquidado: number;
+  status_label: string; // "Pagamento em dia" | "Atenção ao fluxo" | "Risco de retenção"
+}
+
 export interface TenderDossierResponse {
   tender: RegionalTenderRow;
   items: EditalItemRow[];
   fiscal_score?: FiscalScoreRow;
+  payment_execution?: PaymentExecutionRate;
   organ_history: OrganHistoryStats;
   enriched_winners?: EnrichedCompetitor[];
   shared_partners_alerts?: SharedPartnerAlert[];
@@ -279,6 +291,8 @@ export interface ComparedTenderItem {
   items_count: number;
   catmat_items_count: number;
   fiscal_score?: FiscalScoreRow;
+  payment_rate_pct?: number;
+  payment_rate_label?: string;
   organ_history: OrganHistoryStats;
   decision: DecisionVerdict;
   niche_match: boolean;
