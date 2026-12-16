@@ -8,8 +8,12 @@ import {
   Activity,
   Building2,
   CalendarClock,
+  ChevronDown,
+  ChevronRight,
+  ClipboardCheck,
   Command as CommandIcon,
   HeartPulse,
+  Kanban,
   LogOut,
   PackageCheck,
   PanelLeftClose,
@@ -40,8 +44,14 @@ interface NavItem {
   requiredNiche?: string;
 }
 
-const NAV_ITEMS: NavItem[] = [
-  { href: "/", label: "Radar Regional", shortLabel: "Radar", icon: Radar },
+const PRIMARY_NAV: NavItem[] = [
+  { href: "/", label: "Oportunidades", shortLabel: "Oportunidades", icon: Radar },
+  { href: "/analyze/", label: "Análise Guiada", shortLabel: "Analisar", icon: ClipboardCheck },
+  { href: "/pipeline/", label: "Funil", shortLabel: "Funil", icon: Kanban },
+  { href: "/settings/", label: "Configurações", shortLabel: "Config.", icon: SlidersHorizontal },
+];
+
+const SECONDARY_NAV: NavItem[] = [
   { href: "/prices/", label: "Curva de Preços", shortLabel: "Preços", icon: Scale },
   { href: "/competitors/", label: "Concorrentes", shortLabel: "Concorrentes", icon: Users },
   { href: "/fiscal/", label: "Liquidez Fiscal", shortLabel: "Fiscal", icon: Building2 },
@@ -54,12 +64,6 @@ const NAV_ITEMS: NavItem[] = [
     requiredNiche: "saude",
   },
   { href: "/catalog/", label: "Catálogo & Alertas", shortLabel: "Catálogo", icon: PackageCheck },
-  {
-    href: "/settings/",
-    label: "Workspace",
-    shortLabel: "Workspace",
-    icon: SlidersHorizontal,
-  },
   {
     href: "/admin/",
     label: "Admin · RBAC",
@@ -86,6 +90,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const current = cleanPath(pathname);
   const [collapsed, setCollapsed] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const { user, isLoading, hasRole, logout } = useAuth();
   const { workspace, isNicheEnabled } = useWorkspace();
 
@@ -99,13 +104,20 @@ export function AppShell({ children }: { children: ReactNode }) {
     return <>{children}</>;
   }
 
-  const visibleNav = NAV_ITEMS.filter((item) => {
-    if (item.roles && !hasRole(...item.roles)) return false;
-    if (item.requiredNiche && !isNicheEnabled(item.requiredNiche)) return false;
-    return true;
-  });
+  const filterNav = (items: NavItem[]) =>
+    items.filter((item) => {
+      if (item.roles && !hasRole(...item.roles)) return false;
+      if (item.requiredNiche && !isNicheEnabled(item.requiredNiche)) return false;
+      return true;
+    });
+
+  const visiblePrimary = filterNav(PRIMARY_NAV);
+  const visibleSecondary = filterNav(SECONDARY_NAV);
+  const isSecondaryActive = visibleSecondary.some((item) => cleanPath(item.href) === current);
+  const showTools = toolsOpen || isSecondaryActive;
   const activeNav =
-    visibleNav.find((item) => cleanPath(item.href) === current) ?? visibleNav[0];
+    [...visiblePrimary, ...visibleSecondary].find((item) => cleanPath(item.href) === current) ??
+    visiblePrimary[0];
 
   return (
     <div className="flex min-h-screen bg-canvas">
@@ -141,7 +153,12 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         {/* Navigation */}
         <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto p-2">
-          {visibleNav.map((item) => {
+          {!collapsed ? (
+            <div className="px-2 pb-1 pt-0.5 text-[10px] font-medium uppercase tracking-wider text-text-muted">
+              Fluxo Principal
+            </div>
+          ) : null}
+          {visiblePrimary.map((item) => {
             const Icon = item.icon;
             const active = cleanPath(item.href) === current;
             return (
@@ -165,6 +182,53 @@ export function AppShell({ children }: { children: ReactNode }) {
               </Link>
             );
           })}
+
+          {/* Consultas Avulsas (recolhível) */}
+          <div className="mt-3 border-t border-border-default/60 pt-2">
+            {!collapsed ? (
+              <button
+                type="button"
+                onClick={() => setToolsOpen((v) => !v)}
+                className="flex w-full items-center justify-between rounded px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-text-muted hover:text-text-secondary cursor-pointer"
+              >
+                <span>Consultas Avulsas</span>
+                {showTools ? (
+                  <ChevronDown size={12} strokeWidth={1.5} />
+                ) : (
+                  <ChevronRight size={12} strokeWidth={1.5} />
+                )}
+              </button>
+            ) : null}
+
+            {showTools || collapsed ? (
+              <div className="mt-0.5 flex flex-col gap-0.5">
+                {visibleSecondary.map((item) => {
+                  const Icon = item.icon;
+                  const active = cleanPath(item.href) === current;
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      title={collapsed ? item.label : undefined}
+                      className={cn(
+                        "flex h-8 items-center gap-2.5 rounded-md px-2 text-[12px] transition-colors",
+                        active
+                          ? "bg-elevated font-medium text-text-primary shadow-[inset_2px_0_0_0_var(--semantic-action)]"
+                          : "text-text-muted hover:bg-elevated/60 hover:text-text-primary",
+                      )}
+                    >
+                      <Icon
+                        size={14}
+                        strokeWidth={1.5}
+                        className={cn("shrink-0", active ? "text-action" : "text-text-muted")}
+                      />
+                      {!collapsed ? <span className="truncate">{item.label}</span> : null}
+                    </Link>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
         </nav>
 
         {/* User Footer */}
