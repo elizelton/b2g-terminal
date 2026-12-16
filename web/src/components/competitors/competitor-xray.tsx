@@ -6,6 +6,8 @@ import { useQuery } from "@tanstack/react-query";
 import {
   Activity,
   AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
   Award,
   Building2,
   CheckCircle2,
@@ -14,8 +16,10 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
+  Trophy,
   Users,
 } from "lucide-react";
+import { useWorkspace } from "@/components/providers/workspace-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -23,6 +27,14 @@ import { DomainTooltip } from "@/components/ui/domain-tooltip";
 import { Input } from "@/components/ui/input";
 import { KPICard } from "@/components/ui/kpi-card";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { b2gApi } from "@/lib/api";
 import {
   formatBRL,
@@ -50,23 +62,42 @@ function applyCNPJMask(raw: string): string {
 export function CompetitorXRay() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { workspace } = useWorkspace();
   const urlCNPJ = normalizeCNPJ(searchParams.get("cnpj") || "");
   const [inputCNPJ, setInputCNPJ] = useState(urlCNPJ ? applyCNPJMask(urlCNPJ) : "");
 
   useEffect(() => {
-    if (urlCNPJ) {
-      setInputCNPJ(applyCNPJMask(urlCNPJ));
-    }
+    setInputCNPJ(urlCNPJ ? applyCNPJMask(urlCNPJ) : "");
   }, [urlCNPJ]);
 
   const navigateCNPJ = useCallback(
     (cnpjDigits: string) => {
       const clean = normalizeCNPJ(cnpjDigits);
+      if (!clean) {
+        router.replace("/competitors/", { scroll: false });
+        return;
+      }
       if (clean.length !== 14) return;
       router.replace(`/competitors/?cnpj=${clean}`, { scroll: false });
     },
     [router],
   );
+
+  const rankingsQuery = useQuery({
+    queryKey: [
+      "regional-rankings-competitors",
+      workspace.uf,
+      workspace.ibge_codes.join(","),
+    ],
+    queryFn: () =>
+      b2gApi.regionalRankings({
+        uf: workspace.uf,
+        ibges: workspace.ibge_codes,
+        limit: 15,
+      }),
+  });
+
+  const rankedCompetitors = rankingsQuery.data?.top_competitors ?? [];
 
   const compQuery = useQuery({
     queryKey: ["competitor", urlCNPJ],
@@ -135,10 +166,30 @@ export function CompetitorXRay() {
         </form>
       </div>
 
-      {/* Exemplos */}
+      {/* Atalhos rápidos / Voltar ao Ranking */}
       <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
-        <span className="text-text-muted">Exemplos:</span>
-        {SAMPLE_CNPJS.map((ex) => (
+        {urlCNPJ.length === 14 ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => navigateCNPJ("")}
+            className="h-6 px-2 text-[11px]"
+          >
+            <ArrowLeft size={12} strokeWidth={1.5} />
+            Ranking de {workspace.region_name}
+          </Button>
+        ) : null}
+        <span className="text-text-muted">
+          {rankedCompetitors.length > 0 ? "Líderes da região:" : "Exemplos:"}
+        </span>
+        {(rankedCompetitors.length > 0
+          ? rankedCompetitors.slice(0, 3).map((c) => ({
+              cnpj: c.cnpj_vencedor,
+              label: (c.razao_social || "Fornecedor").slice(0, 28),
+            }))
+          : SAMPLE_CNPJS
+        ).map((ex) => (
           <button
             key={ex.cnpj}
             type="button"
@@ -154,17 +205,92 @@ export function CompetitorXRay() {
         ))}
       </div>
 
-      {/* Estados */}
+      {/* Estados: Descoberta Guiada (Ranking Real) ou Raio-X do CNPJ */}
       {urlCNPJ.length !== 14 ? (
         <Card>
-          <CardContent className="flex flex-col items-start gap-2.5 py-10">
-            <span className="text-[13px] font-medium text-text-primary">
-              Informe um CNPJ de 14 dígitos para iniciar o Raio-X.
-            </span>
-            <p className="text-[12px] text-text-secondary">
-              Cruza vitórias homologadas no PNCP com situação cadastral da Receita Federal e impedimentos ativos no CEIS/CNEP.
-            </p>
-          </CardContent>
+          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 border-b border-border-default pb-3">
+            <CardTitle className="flex items-center gap-2 text-[14px]">
+              <Trophy size={15} strokeWidth={1.5} className="text-action" />
+              Maiores Vencedores Homologados em {workspace.region_name}
+            </CardTitle>
+            {rankingsQuery.data ? (
+              <Badge variant="neutral">
+                {rankedCompetitors.length} empresas · {rankingsQuery.data.query_ms.toFixed(1)}ms
+              </Badge>
+            ) : null}
+          </CardHeader>
+          {rankingsQuery.isLoading ? (
+            <CardContent className="flex flex-col gap-2 pt-4">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <Skeleton key={i} className="h-10 w-full" />
+              ))}
+            </CardContent>
+          ) : rankedCompetitors.length === 0 ? (
+            <CardContent className="flex flex-col items-start gap-2.5 py-10">
+              <span className="text-[13px] font-medium text-text-primary">
+                Nenhum vencedor homologado listado ainda para {workspace.region_name}.
+              </span>
+              <p className="text-[12px] text-text-secondary">
+                Informe um CNPJ de 14 dígitos acima para consultar diretamente Receita Federal, CEIS/CNEP e histórico PNCP.
+              </p>
+            </CardContent>
+          ) : (
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="w-12">#</TableHead>
+                    <TableHead>Fornecedor / CNPJ</TableHead>
+                    <TableHead>Porte</TableHead>
+                    <TableHead className="text-right">Itens Ganhos</TableHead>
+                    <TableHead className="text-right">UFs</TableHead>
+                    <TableHead className="text-right">Volume Homologado</TableHead>
+                    <TableHead className="text-right">Ação</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {rankedCompetitors.map((comp, idx) => (
+                    <TableRow
+                      key={comp.cnpj_vencedor}
+                      onClick={() => navigateCNPJ(comp.cnpj_vencedor)}
+                      className="cursor-pointer hover:bg-elevated/60"
+                    >
+                      <TableCell className="font-mono-num text-text-muted">
+                        #{idx + 1}
+                      </TableCell>
+                      <TableCell className="max-w-[360px]">
+                        <div className="truncate font-medium text-text-primary">
+                          {comp.razao_social || "Fornecedor PNCP"}
+                        </div>
+                        <div className="font-mono-num text-[11px] text-text-muted">
+                          {formatCNPJ(comp.cnpj_vencedor)}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant={comp.is_me_epp ? "action" : "neutral"}>
+                          {comp.is_me_epp ? "ME / EPP" : "Demais"}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-right font-mono-num text-text-secondary">
+                        {formatInteger(Number(comp.itens_ganhos))}
+                      </TableCell>
+                      <TableCell className="text-right font-mono-num text-text-secondary">
+                        {formatInteger(Number(comp.ufs_atuacao))}
+                      </TableCell>
+                      <TableCell className="text-right font-mono-num font-medium text-positive">
+                        {formatCompactBRL(comp.valor_total)}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-action">
+                          Raio-X <ArrowRight size={12} strokeWidth={1.5} />
+                        </span>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
         </Card>
       ) : compQuery.isLoading ? (
         <div className="flex flex-col gap-3">
