@@ -23,11 +23,14 @@ type ComparedTenderItem struct {
 	CatmatItemsCount int                       `json:"catmat_items_count"`
 	FiscalScore      *storage.FiscalScoreRow   `json:"fiscal_score,omitempty"`
 	OrganHistory     storage.OrganHistoryStats `json:"organ_history"`
-	Decision         DecisionVerdict           `json:"decision"`
-	NicheMatch       bool                      `json:"niche_match"`
-	RegionMatch      bool                      `json:"region_match"`
-	AdherenceScore   int                       `json:"adherence_score"`
-	Highlights       []string                  `json:"highlights"`
+	Decision             DecisionVerdict           `json:"decision"`
+	NicheMatch           bool                      `json:"niche_match"`
+	RegionMatch          bool                      `json:"region_match"`
+	HasMEEPPBenefit      bool                      `json:"has_me_epp_benefit"`
+	MEEPPBenefitLabel    string                    `json:"me_epp_benefit_label"`
+	HasOrcamentoSigiloso bool                      `json:"has_orcamento_sigiloso"`
+	AdherenceScore       int                       `json:"adherence_score"`
+	Highlights           []string                  `json:"highlights"`
 }
 
 // CompareHighlights identifica o numero_controle vencedor em cada criterio objetivo.
@@ -69,7 +72,16 @@ func BuildComparison(entries []CompareInput, ws storage.TenantWorkspace) Compare
 
 	out := make([]ComparedTenderItem, 0, len(entries))
 	for _, e := range entries {
-		dec := ComputeExplainableVerdict(e.Tender, e.Items, e.FiscalScore, e.OrganHistory)
+		tender := e.Tender
+		if len(e.Items) > 0 || !tender.HasMEEPPBenefit {
+			storage.ApplyTenderBenefit(&tender, storage.SummarizeEditalItemsBenefits(e.Items))
+		}
+		benefitLabel := tender.MEEPPBenefitLabel
+		if !tender.HasMEEPPBenefit && strings.TrimSpace(benefitLabel) == "" {
+			benefitLabel = "Ampla concorrência"
+		}
+
+		dec := ComputeExplainableVerdict(tender, e.Items, e.FiscalScore, e.OrganHistory)
 
 		catmatCount := 0
 		for _, it := range e.Items {
@@ -80,12 +92,12 @@ func BuildComparison(entries []CompareInput, ws storage.TenantWorkspace) Compare
 
 		nicheMatch := len(nicheSet) == 0
 		if !nicheMatch {
-			_, nicheMatch = nicheSet[strings.ToLower(strings.TrimSpace(e.Tender.Nicho))]
+			_, nicheMatch = nicheSet[strings.ToLower(strings.TrimSpace(tender.Nicho))]
 		}
 
-		regionMatch := strings.EqualFold(strings.TrimSpace(ws.UF), strings.TrimSpace(e.Tender.UF))
+		regionMatch := strings.EqualFold(strings.TrimSpace(ws.UF), strings.TrimSpace(tender.UF))
 		if regionMatch && len(ibgeSet) > 0 {
-			_, regionMatch = ibgeSet[strings.TrimSpace(e.Tender.CodigoIBGE)]
+			_, regionMatch = ibgeSet[strings.TrimSpace(tender.CodigoIBGE)]
 		}
 
 		adherence := dec.ScoreTotal
@@ -97,6 +109,9 @@ func BuildComparison(entries []CompareInput, ws storage.TenantWorkspace) Compare
 		if regionMatch {
 			adherence += 4
 		}
+		if tender.HasMEEPPBenefit {
+			adherence += 5
+		}
 		if adherence < 0 {
 			adherence = 0
 		}
@@ -105,16 +120,19 @@ func BuildComparison(entries []CompareInput, ws storage.TenantWorkspace) Compare
 		}
 
 		out = append(out, ComparedTenderItem{
-			Tender:           e.Tender,
-			ItemsCount:       len(e.Items),
-			CatmatItemsCount: catmatCount,
-			FiscalScore:      e.FiscalScore,
-			OrganHistory:     e.OrganHistory,
-			Decision:         dec,
-			NicheMatch:       nicheMatch,
-			RegionMatch:      regionMatch,
-			AdherenceScore:   adherence,
-			Highlights:       []string{},
+			Tender:               tender,
+			ItemsCount:           len(e.Items),
+			CatmatItemsCount:     catmatCount,
+			FiscalScore:          e.FiscalScore,
+			OrganHistory:         e.OrganHistory,
+			Decision:             dec,
+			NicheMatch:           nicheMatch,
+			RegionMatch:          regionMatch,
+			HasMEEPPBenefit:      tender.HasMEEPPBenefit,
+			MEEPPBenefitLabel:    benefitLabel,
+			HasOrcamentoSigiloso: tender.HasOrcamentoSigiloso,
+			AdherenceScore:       adherence,
+			Highlights:           []string{},
 		})
 	}
 

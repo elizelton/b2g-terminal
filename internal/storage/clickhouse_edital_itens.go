@@ -23,9 +23,38 @@ type EditalItemRow struct {
 	ValorUnitarioEstimado float64 `json:"valor_unitario_estimado"`
 	ValorTotalEstimado    float64 `json:"valor_total_estimado"`
 	CriterioJulgamento    string  `json:"criterio_julgamento"`
+	TipoBeneficioNome     string  `json:"tipo_beneficio_nome"`
+	IsMEEPPExclusivo      uint8   `json:"is_me_epp_exclusivo"`
+	IsCotaReservada       uint8   `json:"is_cota_reservada"`
+	OrcamentoSigiloso     uint8   `json:"orcamento_sigiloso"`
 	UF                    string  `json:"uf"`
 	CodigoIBGE            string  `json:"codigo_ibge"`
 	IngestedAt            string  `json:"ingested_at"`
+}
+
+// EditalBenefitSummary resume os beneficios ME/EPP e orcamento sigiloso dos itens de um edital.
+type EditalBenefitSummary struct {
+	TotalItens           int  `json:"total_itens"`
+	MEEPPExclusivoItens  int  `json:"me_epp_exclusivo_itens"`
+	CotaReservadaItens   int  `json:"cota_reservada_itens"`
+	HasOrcamentoSigiloso bool `json:"has_orcamento_sigiloso"`
+}
+
+// SummarizeEditalItemsBenefits agrega contagens de beneficios ME/EPP e sigilo a partir de itens ja carregados.
+func SummarizeEditalItemsBenefits(items []EditalItemRow) EditalBenefitSummary {
+	sum := EditalBenefitSummary{TotalItens: len(items)}
+	for _, it := range items {
+		if it.IsMEEPPExclusivo > 0 {
+			sum.MEEPPExclusivoItens++
+		}
+		if it.IsCotaReservada > 0 {
+			sum.CotaReservadaItens++
+		}
+		if it.OrcamentoSigiloso > 0 {
+			sum.HasOrcamentoSigiloso = true
+		}
+	}
+	return sum
 }
 
 // TopItemRankingRow resume um item/CATMAT recorrente na macrorregiao para descoberta guiada.
@@ -80,7 +109,9 @@ func (s *ClickHouseStore) QueryEditalItens(ctx context.Context, numeroControle s
 			item_key, numero_controle_pncp, numero_item, descricao,
 			material_ou_servico, codigo_catmat, unidade_medida,
 			quantidade, valor_unitario_estimado, valor_total_estimado,
-			criterio_julgamento, uf, codigo_ibge, toString(ingested_at) AS ingested_at
+			criterio_julgamento, tipo_beneficio_nome, is_me_epp_exclusivo,
+			is_cota_reservada, orcamento_sigiloso,
+			uf, codigo_ibge, toString(ingested_at) AS ingested_at
 		FROM pncp_edital_itens FINAL
 		WHERE numero_controle_pncp = '%s'
 		ORDER BY numero_item ASC
@@ -106,6 +137,68 @@ func (s *ClickHouseStore) QueryEditalItens(ctx context.Context, numeroControle s
 		items = append(items, row)
 	}
 	return items, sc.Err()
+}
+
+// QueryEditalBenefitSummaries agrega beneficios ME/EPP e sigilo por edital em lote.
+func (s *ClickHouseStore) QueryEditalBenefitSummaries(ctx context.Context, numeroControles []string) (map[string]EditalBenefitSummary, error) {
+	result := make(map[string]EditalBenefitSummary)
+	clean := sanitizeStringList(numeroControles)
+	if len(clean) == 0 {
+		return result, nil
+	}
+
+	const batchSize = 500
+	for start := 0; start < len(clean); start += batchSize {
+		end := start + batchSize
+		if end > len(clean) {
+			end = len(clean)
+		}
+		sql := fmt.Sprintf(`
+			SELECT
+				numero_controle_pncp,
+				toInt32(count()) AS total_itens,
+				toInt32(sum(is_me_epp_exclusivo)) AS me_epp_exclusivo_itens,
+				toInt32(sum(is_cota_reservada)) AS cota_reservada_itens,
+				max(orcamento_sigiloso) AS has_orcamento_sigiloso
+			FROM pncp_edital_itens FINAL
+			WHERE numero_controle_pncp IN (%s)
+			GROUP BY numero_controle_pncp
+			FORMAT JSONEachRow`, quotedCSV(clean[start:end]))
+
+		out, err := s.Exec(ctx, sql)
+		if err != nil {
+			return nil, err
+		}
+
+		sc := bufio.NewScanner(strings.NewReader(out))
+		sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			if line == "" {
+				continue
+			}
+			var row struct {
+				NumeroControlePNCP   string `json:"numero_controle_pncp"`
+				TotalItens           int    `json:"total_itens"`
+				MEEPPExclusivoItens  int    `json:"me_epp_exclusivo_itens"`
+				CotaReservadaItens   int    `json:"cota_reservada_itens"`
+				HasOrcamentoSigiloso uint8  `json:"has_orcamento_sigiloso"`
+			}
+			if err := json.Unmarshal([]byte(line), &row); err != nil {
+				return nil, fmt.Errorf("decode edital benefit summary: %w", err)
+			}
+			result[row.NumeroControlePNCP] = EditalBenefitSummary{
+				TotalItens:           row.TotalItens,
+				MEEPPExclusivoItens:  row.MEEPPExclusivoItens,
+				CotaReservadaItens:   row.CotaReservadaItens,
+				HasOrcamentoSigiloso: row.HasOrcamentoSigiloso > 0,
+			}
+		}
+		if err := sc.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
 }
 
 // QueryRegionalRankings retorna Top Itens/CATMATs e Top Concorrentes reais da macrorregiao/nicho.

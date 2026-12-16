@@ -25,11 +25,13 @@ import {
   FileText,
   GitCompareArrows,
   Landmark,
+  Lock,
   MapPin,
   Radar,
   RefreshCw,
   Search,
   ShieldAlert,
+  ShieldCheck,
   SlidersHorizontal,
   Tag,
   TrendingUp,
@@ -70,7 +72,7 @@ const CAMPOS_GERAIS_CITIES = [
 ];
 
 type TabMode = "open" | "pipeline" | "pre-edital";
-type QuickChip = "all" | "high_value" | "homologated";
+type QuickChip = "all" | "high_value" | "homologated" | "me_epp";
 
 function decisionBadgeMeta(status: DecisionStatus) {
   switch (status) {
@@ -169,6 +171,7 @@ export function RegionalRadar() {
       effectiveIBGEs.join(","),
       effectiveNiches.join(","),
       urlQuery,
+      chip === "me_epp",
     ],
     queryFn: () =>
       b2gApi.regionTenders({
@@ -176,6 +179,7 @@ export function RegionalRadar() {
         ibges: effectiveIBGEs,
         niches: effectiveNiches,
         q: urlQuery,
+        me_epp_only: chip === "me_epp" ? true : undefined,
         limit: 100,
       }),
   });
@@ -231,6 +235,7 @@ export function RegionalRadar() {
       if (modalidade && row.modalidade_nome !== modalidade) return false;
       if (chip === "high_value" && row.valor_total_estimado < 500_000) return false;
       if (chip === "homologated" && row.valor_total_homologado <= 0) return false;
+      if (chip === "me_epp" && !row.has_me_epp_benefit) return false;
       return true;
     });
   }, [rawTenders, tab, decisionsMap, modalidade, chip]);
@@ -331,6 +336,18 @@ export function RegionalRadar() {
                 {row.original.nicho ? (
                   <Badge variant="action" className="px-1.5 py-0 text-[10px]">
                     {row.original.nicho_label || row.original.nicho}
+                  </Badge>
+                ) : null}
+                {row.original.has_me_epp_benefit ? (
+                  <Badge variant="positive" className="px-1.5 py-0 text-[10px]">
+                    <ShieldCheck size={10} strokeWidth={1.5} />
+                    {row.original.me_epp_benefit_label || "ME/EPP"}
+                  </Badge>
+                ) : null}
+                {row.original.has_orcamento_sigiloso ? (
+                  <Badge variant="warning" className="px-1.5 py-0 text-[10px]">
+                    <Lock size={10} strokeWidth={1.5} />
+                    Orçamento sigiloso
                   </Badge>
                 ) : null}
                 <span>{row.original.numero_controle_pncp}</span>
@@ -682,6 +699,7 @@ export function RegionalRadar() {
                   { id: "all", label: "Todos" },
                   { id: "high_value", label: "≥ R$ 500k" },
                   { id: "homologated", label: "Com Homologado" },
+                  { id: "me_epp", label: "Vantagem ME/EPP", hasIcon: true },
                 ] as const
               ).map((ch) => (
                 <button
@@ -689,12 +707,15 @@ export function RegionalRadar() {
                   type="button"
                   onClick={() => updateParams({ chip: ch.id })}
                   className={cn(
-                    "h-7 rounded-md border px-2.5 text-[12px] transition-colors cursor-pointer",
+                    "inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-[12px] transition-colors cursor-pointer",
                     chip === ch.id
                       ? "border-positive/40 bg-positive/12 font-medium text-positive"
                       : "border-border-default bg-canvas text-text-secondary hover:text-text-primary",
                   )}
                 >
+                  {"hasIcon" in ch && ch.hasIcon ? (
+                    <ShieldCheck size={12} strokeWidth={1.5} />
+                  ) : null}
                   {ch.label}
                 </button>
               ))}

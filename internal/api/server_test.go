@@ -287,4 +287,135 @@ func TestBuildComparisonAdherenceAndHighlights(t *testing.T) {
 	if res.Items[0].AdherenceScore <= res.Items[1].AdherenceScore {
 		t.Fatalf("aderencia do vencedor (%d) deveria superar o perdedor (%d)", res.Items[0].AdherenceScore, res.Items[1].AdherenceScore)
 	}
+	if res.Items[0].HasMEEPPBenefit || res.Items[0].MEEPPBenefitLabel != "Ampla concorrência" {
+		t.Fatalf("esperado ampla concorrencia sem beneficio ME/EPP: %+v", res.Items[0])
+	}
+}
+
+func TestComputeExplainableVerdict_MEEPPAndSigiloso(t *testing.T) {
+	baseTender := storage.RegionalTenderRow{
+		NumeroControlePNCP: "76175884000187-1-000100/2026",
+		CodigoIBGE:         "4119905",
+		ValorTotalEstimado: 500000,
+	}
+	fiscal := &storage.FiscalScoreRow{Score: 80, CAPAGNota: "A"}
+	hist := storage.OrganHistoryStats{
+		AmostrasDesconto: 10,
+		DescontoMedioPct: 10.0,
+		TopWinners:       []storage.CompetitorSummary{{CNPJVencedor: "11222333000181"}},
+	}
+
+	// Caso 1: itens sem beneficio vs itens com exclusivo ME/EPP + sigiloso
+	plainItems := []storage.EditalItemRow{
+		{ItemKey: "k1", NumeroItem: 1, CodigoCATMAT: "267203"},
+	}
+	vPlain := ComputeExplainableVerdict(baseTender, plainItems, fiscal, hist)
+
+	meItems := []storage.EditalItemRow{
+		{ItemKey: "k1", NumeroItem: 1, CodigoCATMAT: "267203", IsMEEPPExclusivo: 1, OrcamentoSigiloso: 1},
+		{ItemKey: "k2", NumeroItem: 2, CodigoCATMAT: "267204", IsCotaReservada: 1, OrcamentoSigiloso: 1},
+	}
+	vME := ComputeExplainableVerdict(baseTender, meItems, fiscal, hist)
+
+	if vME.CompetitionScore != min(100, vPlain.CompetitionScore+6) {
+		t.Fatalf("esperado +6 em competitionScore com ME/EPP: plain=%d me=%d", vPlain.CompetitionScore, vME.CompetitionScore)
+	}
+	hasLC123 := false
+	for _, p := range vME.FatoresPositivos {
+		if strings.Contains(p, "LC 123/2006") {
+			hasLC123 = true
+			break
+		}
+	}
+	if !hasLC123 {
+		t.Fatalf("esperado fator positivo LC 123/2006: %+v", vME.FatoresPositivos)
+	}
+	hasSigiloso := false
+	for _, r := range vME.Riscos {
+		if strings.Contains(r, "Orçamento sigiloso em 2 itens") {
+			hasSigiloso = true
+			break
+		}
+	}
+	if !hasSigiloso {
+		t.Fatalf("esperado risco de orcamento sigiloso em 2 itens: %+v", vME.Riscos)
+	}
+
+	// Caso 2: edital ate R$ 80k sem itens exclusivos explicitos -> +4 em competitionScore
+	smallTender := baseTender
+	smallTender.ValorTotalEstimado = 75000
+	vSmall := ComputeExplainableVerdict(smallTender, plainItems, fiscal, hist)
+	if vSmall.CompetitionScore != min(100, vPlain.CompetitionScore+4) {
+		t.Fatalf("esperado +4 em competitionScore para faixa <= 80k: plain=%d small=%d", vPlain.CompetitionScore, vSmall.CompetitionScore)
+	}
+	hasFaixa := false
+	for _, p := range vSmall.FatoresPositivos {
+		if strings.Contains(p, "Valor estimado até R$ 80 mil") {
+			hasFaixa = true
+			break
+		}
+	}
+	if !hasFaixa {
+		t.Fatalf("esperado fator positivo faixa <= 80k: %+v", vSmall.FatoresPositivos)
+	}
+}
+
+func TestBuildComparison_MEEPPBonusAndLabels(t *testing.T) {
+	ws := storage.TenantWorkspace{
+		TenantID:      "t-1",
+		UF:            "PR",
+		IBGECodes:     []string{"4119905"},
+		EnabledNiches: []string{"saude"},
+	}
+
+	baseFiscal := &storage.FiscalScoreRow{Score: 75, CAPAGNota: "B"}
+	baseHist := storage.OrganHistoryStats{AmostrasDesconto: 5, DescontoMedioPct: 10.0}
+
+	entries := []CompareInput{
+		{
+			Tender: storage.RegionalTenderRow{
+				NumeroControlePNCP: "edital-ampla",
+				UF:                 "PR",
+				CodigoIBGE:         "4119905",
+				Nicho:              "saude",
+				ValorTotalEstimado: 250000,
+			},
+			Items:        []storage.EditalItemRow{{ItemKey: "a1", NumeroItem: 1, CodigoCATMAT: "111"}},
+			FiscalScore:  baseFiscal,
+			OrganHistory: baseHist,
+		},
+		{
+			Tender: storage.RegionalTenderRow{
+				NumeroControlePNCP: "edital-me-epp",
+				UF:                 "PR",
+				CodigoIBGE:         "4119905",
+				Nicho:              "saude",
+				ValorTotalEstimado: 250000,
+			},
+			Items: []storage.EditalItemRow{
+				{ItemKey: "m1", NumeroItem: 1, CodigoCATMAT: "111", IsMEEPPExclusivo: 1, OrcamentoSigiloso: 1},
+			},
+			FiscalScore:  baseFiscal,
+			OrganHistory: baseHist,
+		},
+	}
+
+	res := BuildComparison(entries, ws)
+	if res.Count != 2 {
+		t.Fatalf("esperado 2 itens comparados, obtido %d", res.Count)
+	}
+	top := res.Items[0]
+	second := res.Items[1]
+	if top.Tender.NumeroControlePNCP != "edital-me-epp" {
+		t.Fatalf("esperado edital-me-epp em 1o lugar, obtido %s", top.Tender.NumeroControlePNCP)
+	}
+	if !top.HasMEEPPBenefit || top.MEEPPBenefitLabel != "Exclusivo ME/EPP" || !top.HasOrcamentoSigiloso {
+		t.Fatalf("metadados ME/EPP/sigiloso incorretos no 1o item: %+v", top)
+	}
+	if second.HasMEEPPBenefit || second.MEEPPBenefitLabel != "Ampla concorrência" || second.HasOrcamentoSigiloso {
+		t.Fatalf("esperado Ampla concorrencia no 2o item: %+v", second)
+	}
+	if top.AdherenceScore <= second.AdherenceScore {
+		t.Fatalf("bonus ME/EPP deveria elevar adherence_score: top=%d second=%d", top.AdherenceScore, second.AdherenceScore)
+	}
 }

@@ -23,6 +23,34 @@ type ItemRaw struct {
 	ValorTotal             float64 `json:"valorTotal"`
 	CriterioJulgamentoNome string  `json:"criterioJulgamentoNome"`
 	BeneficioMicroEmpresa  bool    `json:"beneficioMicroEmpresa"`
+	TipoBeneficio          int     `json:"tipoBeneficio"`
+	TipoBeneficioNome      string  `json:"tipoBeneficioNome"`
+	OrcamentoSigiloso      bool    `json:"orcamentoSigiloso"`
+}
+
+// ClassifyItemBenefit normaliza e classifica o benefício ME/EPP (LC 123/2006) de um item PNCP.
+func ClassifyItemBenefit(item ItemRaw) (label string, isExclusivo uint8, isCota uint8) {
+	label = strings.TrimSpace(item.TipoBeneficioNome)
+	lower := strings.ToLower(label)
+
+	hasExclusivoText := strings.Contains(lower, "exclusiv") &&
+		(strings.Contains(lower, "me") || strings.Contains(lower, "epp") || strings.Contains(lower, "micro"))
+
+	if hasExclusivoText || item.TipoBeneficio == 1 || item.BeneficioMicroEmpresa {
+		if label == "" {
+			label = "Participação exclusiva para ME/EPP"
+		}
+		return label, 1, 0
+	}
+
+	if strings.Contains(lower, "cota") || item.TipoBeneficio == 3 {
+		if label == "" {
+			label = "Cota reservada para ME/EPP"
+		}
+		return label, 0, 1
+	}
+
+	return label, 0, 0
 }
 
 // ParseNumeroControlePNCP extrai (cnpj, ano, sequencial) do formato "{cnpj}-1-{seq}/{ano}".
