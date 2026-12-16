@@ -13,6 +13,7 @@ import (
 
 	"github.com/elizelton/b2g-terminal/internal/contracts"
 	"github.com/elizelton/b2g-terminal/internal/enrichment"
+	"github.com/elizelton/b2g-terminal/internal/fiscal"
 	"github.com/elizelton/b2g-terminal/internal/storage"
 )
 
@@ -57,10 +58,11 @@ type SharedPartnerAlert struct {
 
 // TenderDossierResponse agrega tudo que o analista precisa para decidir Go/No-Go em 1 chamada.
 type TenderDossierResponse struct {
-	Tender               storage.RegionalTenderRow `json:"tender"`
-	Items                []storage.EditalItemRow   `json:"items"`
-	FiscalScore          *storage.FiscalScoreRow   `json:"fiscal_score,omitempty"`
-	OrganHistory         storage.OrganHistoryStats `json:"organ_history"`
+	Tender               storage.RegionalTenderRow    `json:"tender"`
+	Items                []storage.EditalItemRow      `json:"items"`
+	FiscalScore          *storage.FiscalScoreRow      `json:"fiscal_score,omitempty"`
+	PaymentExecution     *fiscal.PaymentExecutionRate `json:"payment_execution,omitempty"`
+	OrganHistory         storage.OrganHistoryStats    `json:"organ_history"`
 	EnrichedWinners      []EnrichedCompetitor      `json:"enriched_winners"`
 	SharedPartnersAlerts []SharedPartnerAlert      `json:"shared_partners_alerts,omitempty"`
 	Decision             DecisionVerdict           `json:"decision"`
@@ -235,10 +237,10 @@ func (s *Server) handleTenderDossier(w http.ResponseWriter, r *http.Request) {
 	}
 	storage.ApplyTenderBenefit(tender, storage.SummarizeEditalItemsBenefits(items))
 
-	var fiscal *storage.FiscalScoreRow
+	var fiscalScore *storage.FiscalScoreRow
 	if strings.TrimSpace(tender.CodigoIBGE) != "" {
 		if f, err := s.ch.QueryFiscalScoreByIBGE(r.Context(), tender.CodigoIBGE); err == nil {
-			fiscal = f
+			fiscalScore = f
 		}
 	}
 
@@ -248,15 +250,38 @@ func (s *Server) handleTenderDossier(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	decision := ComputeExplainableVerdict(*tender, items, fiscal, hist)
+	decision := ComputeExplainableVerdict(*tender, items, fiscalScore, hist)
+	var paymentExec *fiscal.PaymentExecutionRate
+	var paymentWG sync.WaitGroup
+	paymentWG.Add(1)
+	go func() {
+		defer paymentWG.Done()
+		paymentExec = s.resolvePaymentRate(r.Context(), tender.CodigoIBGE)
+	}()
+
 	enrichedWinners, sharedAlerts := s.enrichTopWinners(r.Context(), tender, hist.TopWinners)
+	paymentWG.Wait()
 	applyEnrichmentToVerdict(&decision, enrichedWinners, sharedAlerts)
+	if paymentExec != nil && paymentExec.DespesasLiquidadas > 0 {
+		if paymentExec.PctPagoSobreLiquidado >= 95.0 {
+			decision.FatoresPositivos = append(
+				decision.FatoresPositivos,
+				fmt.Sprintf("Fluxo real SICONFI (%d · %dº bim): %.1f%% das despesas liquidadas foram pagas", paymentExec.Ano, paymentExec.Bimestre, paymentExec.PctPagoSobreLiquidado),
+			)
+		} else if paymentExec.PctPagoSobreLiquidado < 85.0 {
+			decision.Riscos = append(
+				decision.Riscos,
+				fmt.Sprintf("Atenção no SICONFI (%d · %dº bim): apenas %.1f%% das despesas liquidadas foram pagas", paymentExec.Ano, paymentExec.Bimestre, paymentExec.PctPagoSobreLiquidado),
+			)
+		}
+	}
 	elapsedMS := float64(time.Since(start).Microseconds()) / 1000.0
 
 	writeJSON(w, http.StatusOK, TenderDossierResponse{
 		Tender:               *tender,
 		Items:                items,
-		FiscalScore:          fiscal,
+		FiscalScore:          fiscalScore,
+		PaymentExecution:     paymentExec,
 		OrganHistory:         hist,
 		EnrichedWinners:      enrichedWinners,
 		SharedPartnersAlerts: sharedAlerts,

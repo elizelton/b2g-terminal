@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/elizelton/b2g-terminal/internal/auth"
+	"github.com/elizelton/b2g-terminal/internal/contracts"
+	"github.com/elizelton/b2g-terminal/internal/fiscal"
 	"github.com/elizelton/b2g-terminal/internal/storage"
 )
 
@@ -21,8 +23,10 @@ type ComparedTenderItem struct {
 	Tender           storage.RegionalTenderRow `json:"tender"`
 	ItemsCount       int                       `json:"items_count"`
 	CatmatItemsCount int                       `json:"catmat_items_count"`
-	FiscalScore      *storage.FiscalScoreRow   `json:"fiscal_score,omitempty"`
-	OrganHistory     storage.OrganHistoryStats `json:"organ_history"`
+	FiscalScore          *storage.FiscalScoreRow   `json:"fiscal_score,omitempty"`
+	PaymentRatePct       *float64                  `json:"payment_rate_pct,omitempty"`
+	PaymentRateLabel     string                    `json:"payment_rate_label,omitempty"`
+	OrganHistory         storage.OrganHistoryStats `json:"organ_history"`
 	Decision             DecisionVerdict           `json:"decision"`
 	NicheMatch           bool                      `json:"niche_match"`
 	RegionMatch          bool                      `json:"region_match"`
@@ -272,6 +276,27 @@ func (s *Server) handleCompareTenders(w http.ResponseWriter, r *http.Request) {
 	}
 
 	res := BuildComparison(entries, ws)
+	paymentCache := make(map[string]*fiscal.PaymentExecutionRate, len(res.Items))
+	for i := range res.Items {
+		rawIBGE := strings.TrimSpace(res.Items[i].Tender.CodigoIBGE)
+		if rawIBGE == "" || rawIBGE == "0000000" {
+			continue
+		}
+		key := rawIBGE
+		if norm, err := contracts.NormalizeCodigoIBGE(rawIBGE); err == nil {
+			key = norm
+		}
+		rate, ok := paymentCache[key]
+		if !ok {
+			rate = s.resolvePaymentRate(r.Context(), key)
+			paymentCache[key] = rate
+		}
+		if rate != nil {
+			pct := rate.PctPagoSobreLiquidado
+			res.Items[i].PaymentRatePct = &pct
+			res.Items[i].PaymentRateLabel = rate.StatusLabel
+		}
+	}
 	res.QueryMS = float64(time.Since(start).Microseconds()) / 1000.0
 	writeJSON(w, http.StatusOK, res)
 }
