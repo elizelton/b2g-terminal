@@ -351,6 +351,7 @@ func TestTenantWorkspaceAndMultiIBGERadarIntegration(t *testing.T) {
 		"../../migrations/postgres/005_tenant_workspaces.sql",
 		"../../migrations/postgres/006_tender_decisions.sql",
 		"../../migrations/postgres/007_edital_audits.sql",
+		"../../migrations/postgres/008_supplier_profiles.sql",
 	} {
 		raw, err := os.ReadFile(migPath)
 		if err != nil {
@@ -682,12 +683,17 @@ func TestDeepSyncEditalItemsAndRankingsIntegration(t *testing.T) {
 	}
 	defer pg.Close()
 
-	authMig, err := os.ReadFile("../../migrations/postgres/004_auth_rbac.sql")
-	if err != nil {
-		t.Fatalf("ler 004_auth_rbac: %v", err)
-	}
-	if err := pg.Exec(ctx, string(authMig)); err != nil {
-		t.Fatalf("aplicar 004_auth_rbac: %v", err)
+	for _, migPath := range []string{
+		"../../migrations/postgres/004_auth_rbac.sql",
+		"../../migrations/postgres/008_supplier_profiles.sql",
+	} {
+		raw, err := os.ReadFile(migPath)
+		if err != nil {
+			t.Fatalf("ler %s: %v", migPath, err)
+		}
+		if err := pg.Exec(ctx, string(raw)); err != nil {
+			t.Fatalf("aplicar %s: %v", migPath, err)
+		}
 	}
 	if err := pg.Exec(ctx, "TRUNCATE TABLE users, tenants CASCADE"); err != nil {
 		t.Fatalf("truncate auth: %v", err)

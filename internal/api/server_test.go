@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/elizelton/b2g-terminal/internal/auth"
+	"github.com/elizelton/b2g-terminal/internal/enrichment"
 	"github.com/elizelton/b2g-terminal/internal/pncp"
 	"github.com/elizelton/b2g-terminal/internal/storage"
 )
@@ -479,5 +481,80 @@ func TestAPI_TenderAudit(t *testing.T) {
 	}
 	if out.NumeroControlePNCP != "76175884000187-1-000042/2026" || out.ContainerType != "none" || len(out.Findings) != 6 {
 		t.Fatalf("resposta inesperada: %+v", out)
+	}
+}
+
+func TestEnrichTopWinners_AndVerdictEnrichment(t *testing.T) {
+	cnpjStub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/cnpj/v1/11222333000181":
+			_, _ = w.Write([]byte(`{
+				"razao_social": "LOCAL PHARMA LTDA",
+				"porte": "ME",
+				"municipio": "Ponta Grossa",
+				"uf": "PR",
+				"capital_social": 120000,
+				"data_inicio_atividade": "2019-03-01",
+				"cnae_fiscal_descricao": "Comercio de medicamentos",
+				"descricao_situacao_cadastral": "ATIVA",
+				"qsa": [{"nome_socio": "JOAO DA SILVA"}]
+			}`))
+		case "/api/cnpj/v1/22333444000199":
+			_, _ = w.Write([]byte(`{
+				"razao_social": "PAULISTA DISTRIBUIDORA SA",
+				"porte": "DEMAIS",
+				"municipio": "Sao Paulo",
+				"uf": "SP",
+				"capital_social": 900000,
+				"data_inicio_atividade": "2010-07-15",
+				"cnae_fiscal_descricao": "Atacadista",
+				"descricao_situacao_cadastral": "ATIVA",
+				"qsa": [{"nome_socio": "JOAO DA SILVA"}]
+			}`))
+		default:
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer cnpjStub.Close()
+
+	cnpjClient := enrichment.NewCNPJClientWithBases(cnpjStub.URL, cnpjStub.URL, cnpjStub.Client())
+	srv := NewServer(nil, nil, WithCNPJClient(cnpjClient))
+
+	tender := &storage.RegionalTenderRow{
+		NumeroControlePNCP: "76175884000187-1-000042/2026",
+		MunicipioNome:      "Ponta Grossa",
+		UF:                 "PR",
+	}
+	winners := []storage.CompetitorSummary{
+		{CNPJVencedor: "11222333000181", RazaoSocial: "LOCAL PHARMA LTDA", ItensGanhos: 5, ValorTotal: 50000},
+		{CNPJVencedor: "22333444000199", RazaoSocial: "PAULISTA DISTRIBUIDORA SA", ItensGanhos: 3, ValorTotal: 30000},
+		{CNPJVencedor: "33444555000103", RazaoSocial: "OFFLINE LTDA", ItensGanhos: 1, ValorTotal: 10000},
+	}
+
+	enriched, alerts := srv.enrichTopWinners(context.Background(), tender, winners)
+	if len(enriched) != 3 {
+		t.Fatalf("esperado 3 vencedores, obtido %d", len(enriched))
+	}
+	if !enriched[0].Enriched || enriched[0].ProximityLevel != "local" || len(enriched[0].SharedPartners) != 1 {
+		t.Fatalf("vencedor 0 inesperado: %+v", enriched[0])
+	}
+	if !enriched[1].Enriched || enriched[1].ProximityLevel != "other_state" || len(enriched[1].SharedPartners) != 1 {
+		t.Fatalf("vencedor 1 inesperado: %+v", enriched[1])
+	}
+	if enriched[2].Enriched || enriched[2].ProximityLevel != "unknown" {
+		t.Fatalf("vencedor 2 offline deveria ter fallback unknown/false: %+v", enriched[2])
+	}
+	if len(alerts) != 1 || alerts[0].PartnerName != "JOAO DA SILVA" {
+		t.Fatalf("alertas QSA inesperados: %+v", alerts)
+	}
+
+	verdict := DecisionVerdict{}
+	applyEnrichmentToVerdict(&verdict, enriched, alerts)
+	if len(verdict.FatoresPositivos) != 1 || !strings.Contains(verdict.FatoresPositivos[0], "outro estado") {
+		t.Fatalf("fator positivo de outro estado ausente: %+v", verdict.FatoresPositivos)
+	}
+	if len(verdict.Riscos) != 1 || !strings.Contains(verdict.Riscos[0], "Alerta QSA: 1 sócio(s) em comum") {
+		t.Fatalf("risco QSA ausente: %+v", verdict.Riscos)
 	}
 }

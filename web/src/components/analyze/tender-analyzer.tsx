@@ -49,8 +49,10 @@ import {
 import {
   b2gApi,
   type AuditFinding,
+  type CompetitorSummary,
   type DecisionStatus,
   type EditalAuditResult,
+  type EnrichedCompetitor,
 } from "@/lib/api";
 import {
   formatBRL,
@@ -59,6 +61,7 @@ import {
   formatDateBR,
   formatInteger,
   formatPercent,
+  normalizeCNPJ,
 } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -122,6 +125,57 @@ const RISK_BADGE_META: Record<
   attention: { label: "Atenção", variant: "warning" },
   unknown: { label: "Não citado", variant: "neutral" },
 };
+
+function resolveTopWinners(
+  enriched: EnrichedCompetitor[] | undefined,
+  fallback: CompetitorSummary[],
+): EnrichedCompetitor[] {
+  if (enriched && enriched.length > 0) {
+    return enriched.slice(0, 3);
+  }
+  return fallback.slice(0, 3).map((w) => ({
+    cnpj: w.cnpj_vencedor,
+    razao_social: w.razao_social,
+    vitorias: Number(w.itens_ganhos) || 0,
+    valor_total: w.valor_total,
+    porte: w.is_me_epp === 1 ? "ME/EPP" : undefined,
+    proximity_level: "unknown",
+    enriched: false,
+  }));
+}
+
+function getProximityBadgeMeta(
+  winner: EnrichedCompetitor,
+): { label: string; variant: "positive" | "action" | "neutral" } | null {
+  if (winner.proximity_level === "other_state") {
+    return {
+      variant: "positive",
+      label:
+        winner.proximity_label ||
+        (winner.uf ? `Outro estado (${winner.uf}) · Vantagem local` : "Outro estado · Vantagem local"),
+    };
+  }
+  if (winner.proximity_level === "same_state") {
+    return {
+      variant: "action",
+      label:
+        winner.proximity_label ||
+        (winner.uf ? `Mesmo estado (${winner.uf})` : "Mesmo estado"),
+    };
+  }
+  if (winner.proximity_level === "local") {
+    return {
+      variant: "neutral",
+      label:
+        winner.proximity_label ||
+        (winner.municipio && winner.uf ? `Local (${winner.municipio}/${winner.uf})` : "Local"),
+    };
+  }
+  if (winner.proximity_label) {
+    return { variant: "neutral", label: winner.proximity_label };
+  }
+  return null;
+}
 
 function EditalAuditCard({ numeroControle }: { numeroControle: string }) {
   const [audit, setAudit] = useState<EditalAuditResult | null>(null);
@@ -1119,33 +1173,110 @@ export function TenderAnalyzer() {
               </CardTitle>
             </CardHeader>
             <CardContent className="flex flex-col gap-2.5 pt-4">
-              {hist.top_winners.length === 0 ? (
-                <p className="text-[12px] text-text-secondary">
-                  Ainda não há histórico de vencedores homologados para este órgão na base local.
-                </p>
-              ) : (
-                hist.top_winners.map((w, idx) => (
-                  <div
-                    key={w.cnpj_vencedor}
-                    className="flex items-center justify-between gap-2 rounded-md border border-border-default bg-canvas p-3"
-                  >
-                    <div className="min-w-0">
-                      <div className="truncate text-[12px] font-medium text-text-primary">
-                        #{idx + 1} · {w.razao_social || "Fornecedor"}
+              {dossier.shared_partners_alerts && dossier.shared_partners_alerts.length > 0 ? (
+                <div className="flex items-start gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-[12px] text-warning">
+                  <AlertTriangle size={14} strokeWidth={1.5} className="mt-0.5 shrink-0" />
+                  <span>
+                    Alerta de Quadro Societário (QSA):{" "}
+                    <span className="font-mono-num font-semibold">
+                      {dossier.shared_partners_alerts.length}
+                    </span>{" "}
+                    sócio(s) em comum identificados entre os principais vencedores deste órgão.
+                  </span>
+                </div>
+              ) : null}
+
+              {(() => {
+                const topWinners = resolveTopWinners(
+                  dossier.enriched_winners,
+                  hist.top_winners,
+                );
+                if (topWinners.length === 0) {
+                  return (
+                    <p className="text-[12px] text-text-secondary">
+                      Ainda não há histórico de vencedores homologados para este órgão na base local.
+                    </p>
+                  );
+                }
+
+                return topWinners.map((w, idx) => {
+                  const proximityBadge = getProximityBadgeMeta(w);
+                  const hasSharedPartner = Boolean(w.shared_partners && w.shared_partners.length > 0);
+                  const profileCnpj = normalizeCNPJ(w.cnpj) || w.cnpj;
+
+                  return (
+                    <div
+                      key={w.cnpj || `${idx}`}
+                      className="flex flex-col gap-2 rounded-md border border-border-default bg-canvas p-3"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="truncate text-[12px] font-medium text-text-primary">
+                            #{idx + 1} · {w.razao_social || "Fornecedor"}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono-num text-[11px] text-text-muted">
+                            <span>{formatCNPJ(w.cnpj)}</span>
+                            <span aria-hidden="true">·</span>
+                            <span title={formatBRL(w.valor_total)}>
+                              {formatInteger(w.vitorias)}{" "}
+                              {w.vitorias === 1 ? "vitória" : "vitórias"} ·{" "}
+                              {formatCompactBRL(w.valor_total)}
+                            </span>
+                          </div>
+                        </div>
+                        <Link href={`/competitors/?cnpj=${profileCnpj}`} className="shrink-0">
+                          <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px]">
+                            Ver perfil <ArrowUpRight size={11} strokeWidth={1.5} />
+                          </Button>
+                        </Link>
                       </div>
-                      <div className="font-mono-num text-[11px] text-text-muted">
-                        {formatInteger(Number(w.itens_ganhos))} vitórias ·{" "}
-                        {formatCompactBRL(w.valor_total)}
-                      </div>
+
+                      {w.porte || proximityBadge || hasSharedPartner ? (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {w.porte ? (
+                            <Badge variant="neutral">{w.porte}</Badge>
+                          ) : null}
+                          {proximityBadge ? (
+                            <Badge variant={proximityBadge.variant}>{proximityBadge.label}</Badge>
+                          ) : null}
+                          {hasSharedPartner ? (
+                            <Badge
+                              variant="warning"
+                              title={w.shared_partners?.join(", ")}
+                            >
+                              <AlertTriangle size={11} strokeWidth={1.5} />
+                              Sócio em comum
+                            </Badge>
+                          ) : null}
+                        </div>
+                      ) : null}
+
+                      {w.enriched &&
+                      (w.data_inicio_atividade ||
+                        w.capital_social !== undefined ||
+                        w.cnae_principal) ? (
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-t border-border-default/60 pt-1.5 text-[11px] text-text-muted">
+                          {w.data_inicio_atividade ? (
+                            <span className="font-mono-num">
+                              Abertura: {formatDateBR(w.data_inicio_atividade)}
+                            </span>
+                          ) : null}
+                          {w.capital_social !== undefined ? (
+                            <span className="font-mono-num">
+                              Capital: {formatBRL(w.capital_social)}
+                            </span>
+                          ) : null}
+                          {w.cnae_principal ? (
+                            <span className="min-w-0 truncate" title={w.cnae_principal}>
+                              CNAE: {w.cnae_principal}
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : null}
                     </div>
-                    <Link href={`/competitors/?cnpj=${w.cnpj_vencedor}`}>
-                      <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px]">
-                        Ver perfil <ArrowUpRight size={11} />
-                      </Button>
-                    </Link>
-                  </div>
-                ))
-              )}
+                  );
+                });
+              })()}
             </CardContent>
           </Card>
         </div>

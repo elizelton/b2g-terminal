@@ -1,13 +1,18 @@
 package api
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/elizelton/b2g-terminal/internal/contracts"
+	"github.com/elizelton/b2g-terminal/internal/enrichment"
 	"github.com/elizelton/b2g-terminal/internal/storage"
 )
 
@@ -23,14 +28,41 @@ type DecisionVerdict struct {
 	Riscos           []string `json:"riscos"`
 }
 
+// EnrichedCompetitor representa um vencedor recorrente enriquecido com dados cadastrais, proximidade e QSA.
+type EnrichedCompetitor struct {
+	CNPJ                string   `json:"cnpj"`
+	RazaoSocial         string   `json:"razao_social"`
+	Vitorias            uint64   `json:"vitorias"`
+	ValorTotal          float64  `json:"valor_total"`
+	Porte               string   `json:"porte,omitempty"`
+	Municipio           string   `json:"municipio,omitempty"`
+	UF                  string   `json:"uf,omitempty"`
+	ProximityLevel      string   `json:"proximity_level"`
+	ProximityLabel      string   `json:"proximity_label,omitempty"`
+	CapitalSocial       float64  `json:"capital_social,omitempty"`
+	DataInicioAtividade string   `json:"data_inicio_atividade,omitempty"`
+	CNAEPrincipal       string   `json:"cnae_principal,omitempty"`
+	SituacaoCadastral   string   `json:"situacao_cadastral,omitempty"`
+	SharedPartners      []string `json:"shared_partners,omitempty"`
+	Enriched            bool     `json:"enriched"`
+}
+
+// SharedPartnerAlert aponta socios em comum entre os principais concorrentes do orgao.
+type SharedPartnerAlert struct {
+	PartnerName string   `json:"partner_name"`
+	CNPJs       []string `json:"cnpjs"`
+}
+
 // TenderDossierResponse agrega tudo que o analista precisa para decidir Go/No-Go em 1 chamada.
 type TenderDossierResponse struct {
-	Tender       storage.RegionalTenderRow `json:"tender"`
-	Items        []storage.EditalItemRow   `json:"items"`
-	FiscalScore  *storage.FiscalScoreRow   `json:"fiscal_score,omitempty"`
-	OrganHistory storage.OrganHistoryStats `json:"organ_history"`
-	Decision     DecisionVerdict           `json:"decision"`
-	QueryMS      float64                   `json:"query_ms"`
+	Tender               storage.RegionalTenderRow `json:"tender"`
+	Items                []storage.EditalItemRow   `json:"items"`
+	FiscalScore          *storage.FiscalScoreRow   `json:"fiscal_score,omitempty"`
+	OrganHistory         storage.OrganHistoryStats `json:"organ_history"`
+	EnrichedWinners      []EnrichedCompetitor      `json:"enriched_winners"`
+	SharedPartnersAlerts []SharedPartnerAlert      `json:"shared_partners_alerts,omitempty"`
+	Decision             DecisionVerdict           `json:"decision"`
+	QueryMS              float64                   `json:"query_ms"`
 }
 
 // ComputeExplainableVerdict calcula o score Go/No-Go e os motivos objetivos sem heuristicas opacas.
@@ -215,14 +247,216 @@ func (s *Server) handleTenderDossier(w http.ResponseWriter, r *http.Request) {
 	}
 
 	decision := ComputeExplainableVerdict(*tender, items, fiscal, hist)
+	enrichedWinners, sharedAlerts := s.enrichTopWinners(r.Context(), tender, hist.TopWinners)
+	applyEnrichmentToVerdict(&decision, enrichedWinners, sharedAlerts)
 	elapsedMS := float64(time.Since(start).Microseconds()) / 1000.0
 
 	writeJSON(w, http.StatusOK, TenderDossierResponse{
-		Tender:       *tender,
-		Items:        items,
-		FiscalScore:  fiscal,
-		OrganHistory: hist,
-		Decision:     decision,
-		QueryMS:      elapsedMS,
+		Tender:               *tender,
+		Items:                items,
+		FiscalScore:          fiscal,
+		OrganHistory:         hist,
+		EnrichedWinners:      enrichedWinners,
+		SharedPartnersAlerts: sharedAlerts,
+		Decision:             decision,
+		QueryMS:              elapsedMS,
 	})
+}
+
+const (
+	supplierCacheTTL       = 30 * 24 * time.Hour
+	dossierEnrichTimeout   = 3500 * time.Millisecond
+	maxEnrichedTopWinners  = 3
+)
+
+func (s *Server) enrichTopWinners(
+	ctx context.Context,
+	tender *storage.RegionalTenderRow,
+	winners []storage.CompetitorSummary,
+) ([]EnrichedCompetitor, []SharedPartnerAlert) {
+	if len(winners) == 0 {
+		return []EnrichedCompetitor{}, nil
+	}
+
+	limit := min(maxEnrichedTopWinners, len(winners))
+	results := make([]EnrichedCompetitor, limit)
+	profiles := make([]enrichment.SupplierProfile, limit)
+	hasProfile := make([]bool, limit)
+	lookupKeys := make([]string, limit)
+
+	var tenderMun, tenderUF string
+	if tender != nil {
+		tenderMun = tender.MunicipioNome
+		tenderUF = tender.UF
+	}
+
+	client := s.cnpjClient
+	if client == nil {
+		client = enrichment.NewCNPJClient()
+	}
+
+	enrichCtx, cancel := context.WithTimeout(ctx, dossierEnrichTimeout)
+	defer cancel()
+
+	var wg sync.WaitGroup
+	for i := 0; i < limit; i++ {
+		w := winners[i]
+		normCNPJ, err := contracts.NormalizeCNPJ(w.CNPJVencedor)
+		displayCNPJ := strings.TrimSpace(w.CNPJVencedor)
+		if err == nil {
+			displayCNPJ = normCNPJ
+			lookupKeys[i] = normCNPJ
+		}
+		results[i] = EnrichedCompetitor{
+			CNPJ:           displayCNPJ,
+			RazaoSocial:    w.RazaoSocial,
+			Vitorias:       w.ItensGanhos,
+			ValorTotal:     w.ValorTotal,
+			ProximityLevel: "unknown",
+			Enriched:       false,
+		}
+		if err != nil {
+			continue
+		}
+
+		wg.Add(1)
+		go func(idx int, cnpj string) {
+			defer wg.Done()
+
+			prof, ok := s.loadOrFetchSupplierProfile(enrichCtx, client, cnpj)
+			if !ok {
+				return
+			}
+
+			profiles[idx] = prof
+			hasProfile[idx] = true
+
+			if strings.TrimSpace(results[idx].RazaoSocial) == "" && prof.RazaoSocial != "" {
+				results[idx].RazaoSocial = prof.RazaoSocial
+			}
+			results[idx].Porte = prof.Porte
+			results[idx].Municipio = prof.Municipio
+			results[idx].UF = prof.UF
+			results[idx].CapitalSocial = prof.CapitalSocial
+			results[idx].DataInicioAtividade = prof.DataInicioAtividade
+			results[idx].CNAEPrincipal = prof.CNAEPrincipal
+			results[idx].SituacaoCadastral = prof.SituacaoCadastral
+			results[idx].Enriched = true
+
+			level, label := enrichment.ClassifyProximity(prof.Municipio, prof.UF, tenderMun, tenderUF)
+			results[idx].ProximityLevel = level
+			results[idx].ProximityLabel = label
+		}(i, normCNPJ)
+	}
+	wg.Wait()
+
+	validProfiles := make([]enrichment.SupplierProfile, 0, limit)
+	for i := 0; i < limit; i++ {
+		if hasProfile[i] {
+			validProfiles = append(validProfiles, profiles[i])
+		}
+	}
+
+	byCNPJ, rawAlerts := enrichment.DetectSharedPartners(validProfiles)
+	for i := 0; i < limit; i++ {
+		if lookupKeys[i] == "" {
+			continue
+		}
+		if partners := byCNPJ[lookupKeys[i]]; len(partners) > 0 {
+			results[i].SharedPartners = partners
+		}
+	}
+
+	var alerts []SharedPartnerAlert
+	if len(rawAlerts) > 0 {
+		alerts = make([]SharedPartnerAlert, 0, len(rawAlerts))
+		for _, a := range rawAlerts {
+			alerts = append(alerts, SharedPartnerAlert{
+				PartnerName: a.PartnerName,
+				CNPJs:       a.CNPJs,
+			})
+		}
+	}
+	return results, alerts
+}
+
+func (s *Server) loadOrFetchSupplierProfile(
+	ctx context.Context,
+	client *enrichment.CNPJClient,
+	cnpj string,
+) (enrichment.SupplierProfile, bool) {
+	if s.pg != nil {
+		if rec, err := s.pg.GetSupplierProfile(ctx, cnpj); err == nil && rec != nil {
+			if time.Since(rec.FetchedAt) < supplierCacheTTL {
+				var socios []string
+				if len(rec.SociosJSON) > 0 {
+					_ = json.Unmarshal(rec.SociosJSON, &socios)
+				}
+				return enrichment.SupplierProfile{
+					CNPJ:                rec.CNPJ,
+					RazaoSocial:         rec.RazaoSocial,
+					Porte:               rec.Porte,
+					Municipio:           rec.Municipio,
+					UF:                  rec.UF,
+					CapitalSocial:       rec.CapitalSocial,
+					DataInicioAtividade: rec.DataInicioAtividade,
+					CNAEPrincipal:       rec.CNAEPrincipal,
+					SituacaoCadastral:   rec.SituacaoCadastral,
+					Socios:              socios,
+					Source:              rec.Source,
+				}, true
+			}
+		}
+	}
+
+	prof, err := client.Lookup(ctx, cnpj)
+	if err != nil {
+		return enrichment.SupplierProfile{}, false
+	}
+
+	if s.pg != nil {
+		sociosJSON, err := json.Marshal(prof.Socios)
+		if err != nil || len(prof.Socios) == 0 {
+			sociosJSON = []byte("[]")
+		}
+		_ = s.pg.UpsertSupplierProfile(ctx, storage.SupplierProfileRecord{
+			CNPJ:                prof.CNPJ,
+			RazaoSocial:         prof.RazaoSocial,
+			Porte:               prof.Porte,
+			Municipio:           prof.Municipio,
+			UF:                  prof.UF,
+			CapitalSocial:       prof.CapitalSocial,
+			DataInicioAtividade: prof.DataInicioAtividade,
+			CNAEPrincipal:       prof.CNAEPrincipal,
+			SituacaoCadastral:   prof.SituacaoCadastral,
+			SociosJSON:          sociosJSON,
+			Source:              prof.Source,
+		})
+	}
+	return prof, true
+}
+
+func applyEnrichmentToVerdict(
+	decision *DecisionVerdict,
+	winners []EnrichedCompetitor,
+	alerts []SharedPartnerAlert,
+) {
+	if decision == nil {
+		return
+	}
+	for _, w := range winners {
+		if w.ProximityLevel == "other_state" {
+			decision.FatoresPositivos = append(
+				decision.FatoresPositivos,
+				"Concorrente habitual vem de outro estado — potencial vantagem logística para PME local",
+			)
+			break
+		}
+	}
+	if len(alerts) > 0 {
+		decision.Riscos = append(
+			decision.Riscos,
+			fmt.Sprintf("Alerta QSA: %d sócio(s) em comum detectados entre os principais vencedores deste órgão", len(alerts)),
+		)
+	}
 }
