@@ -17,6 +17,7 @@ import (
 	"github.com/elizelton/b2g-terminal/internal/api"
 	"github.com/elizelton/b2g-terminal/internal/auth"
 	"github.com/elizelton/b2g-terminal/internal/etl"
+	"github.com/elizelton/b2g-terminal/internal/pncp"
 	"github.com/elizelton/b2g-terminal/internal/storage"
 )
 
@@ -593,4 +594,225 @@ func TestTenantWorkspaceAndMultiIBGERadarIntegration(t *testing.T) {
 	}
 
 	t.Logf("[OK] Workspace Postgres (RBAC + anti-IDOR) e Radar Multi-IBGE + Nichos validados E2E")
+}
+
+func TestDeepSyncEditalItemsAndRankingsIntegration(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+
+	// 1. Prepara Postgres (auth) e ClickHouse (001, 002, 004, 005)
+	pg, err := storage.NewPostgresStore(ctx, "postgres://b2g:b2g_dev_pass@127.0.0.1:5432/b2g?sslmode=disable")
+	if err != nil {
+		t.Fatalf("conectar postgres: %v", err)
+	}
+	defer pg.Close()
+
+	authMig, err := os.ReadFile("../../migrations/postgres/004_auth_rbac.sql")
+	if err != nil {
+		t.Fatalf("ler 004_auth_rbac: %v", err)
+	}
+	if err := pg.Exec(ctx, string(authMig)); err != nil {
+		t.Fatalf("aplicar 004_auth_rbac: %v", err)
+	}
+	if err := pg.Exec(ctx, "TRUNCATE TABLE users, tenants CASCADE"); err != nil {
+		t.Fatalf("truncate auth: %v", err)
+	}
+	if err := pg.EnsureTenant(ctx, "tenant-deep", "Deep Sync Corp"); err != nil {
+		t.Fatalf("EnsureTenant: %v", err)
+	}
+	hash, _ := auth.HashPassword("viewer-pass-1")
+	if err := pg.UpsertUserByEmail(ctx, storage.UserRecord{
+		ID:           "usr-deep-viewer",
+		TenantID:     "tenant-deep",
+		Email:        "viewer@deep.io",
+		PasswordHash: hash,
+		Name:         "Viewer Deep",
+		Role:         string(auth.RoleViewer),
+		Active:       true,
+	}); err != nil {
+		t.Fatalf("seed viewer: %v", err)
+	}
+
+	ch := storage.NewClickHouseStore("http://127.0.0.1:8123", "b2g", "b2g", "b2g_dev_pass")
+	for _, spec := range []struct {
+		tables []string
+		path   string
+	}{
+		{[]string{"pncp_contratacoes"}, "../../migrations/clickhouse/001_pncp_contratacoes.sql"},
+		{[]string{"pncp_itens_resultados"}, "../../migrations/clickhouse/002_pncp_itens_resultados.sql"},
+		{[]string{"pncp_contratos", "pca_demandas", "cmed_precos_teto", "cnes_infraestrutura"}, "../../migrations/clickhouse/004_preedital_saude.sql"},
+		{[]string{"pncp_edital_itens"}, "../../migrations/clickhouse/005_pncp_edital_itens.sql"},
+	} {
+		raw, err := os.ReadFile(spec.path)
+		if err != nil {
+			t.Fatalf("ler %s: %v", spec.path, err)
+		}
+		for _, tbl := range spec.tables {
+			if _, err := ch.Exec(ctx, "DROP TABLE IF EXISTS "+tbl); err != nil {
+				t.Fatalf("drop %s: %v", tbl, err)
+			}
+		}
+		if _, err := ch.Exec(ctx, string(raw)); err != nil {
+			t.Fatalf("aplicar %s: %v", spec.path, err)
+		}
+	}
+
+	now := storage.FormatCHTime(time.Now().UTC())
+	nc := "76175884000187-1-000042/2026"
+	if err := ch.InsertContratacoesBatch(ctx, []storage.ContratacaoRow{
+		{
+			NumeroControlePNCP: nc,
+			OrgaoCNPJ:          "76175884000187",
+			OrgaoRazaoSocial:   "MUNICIPIO DE PONTA GROSSA",
+			UF:                 "PR",
+			CodigoIBGE:         "4119905",
+			MunicipioNome:      "Ponta Grossa",
+			AnoCompra:          2026,
+			ModalidadeID:       6,
+			ModalidadeNome:     "Pregão - Eletrônico",
+			SituacaoNome:       "Divulgada no PNCP",
+			ObjetoCompra:       "Aquisição de medicamentos hospitalares e OPME",
+			ValorTotalEstimado: 500000,
+			DataPublicacao:     now,
+			IngestedAt:         now,
+		},
+	}); err != nil {
+		t.Fatalf("inserir contratacao: %v", err)
+	}
+	if err := ch.InsertResultadosBatch(ctx, []storage.ItemResultadoRow{
+		{
+			ItemKey:                 nc + "#1#11222333000181",
+			NumeroControlePNCP:      nc,
+			OrgaoCNPJ:               "76175884000187",
+			UF:                      "PR",
+			CodigoIBGE:              "4119905",
+			NumeroItem:              1,
+			CodigoCATMAT:            "267203",
+			Descricao:               "DIPIRONA 500MG MEDICAMENTO HOSPITALAR",
+			UnidadeMedida:           "COMPRIMIDO",
+			CNPJVencedor:            "11222333000181",
+			RazaoSocialVencedor:     "FARMA PARANA LTDA",
+			PorteVencedor:           "EPP",
+			IsMEEPP:                 1,
+			QuantidadeHomologada:    10000,
+			ValorUnitarioEstimado:   0.30,
+			ValorUnitarioHomologado: 0.21,
+			ValorTotalHomologado:    2100,
+			DataResultado:           now,
+			IngestedAt:              now,
+		},
+	}); err != nil {
+		t.Fatalf("inserir resultado: %v", err)
+	}
+
+	// 2. Servidor HTTP stub do PNCP para /itens e /contratos
+	pncpStub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/itens") {
+			_, _ = w.Write([]byte(`[
+				{"numeroItem":1,"descricao":"Dipirona 500mg comprimido","materialOuServico":"M","codigoCatalogo":"267203","unidadeMedida":"COMPRIMIDO","quantidade":10000,"valorUnitarioEstimado":0.30,"valorTotal":3000,"criterioJulgamentoNome":"Menor Preço"},
+				{"numeroItem":2,"descricao":"Seringa descartavel 5ml","materialOuServico":"M","codigoCatalogo":"440120","unidadeMedida":"UNIDADE","quantidade":5000,"valorUnitarioEstimado":0.80,"valorTotal":4000,"criterioJulgamentoNome":"Menor Preço"}
+			]`))
+			return
+		}
+		if r.URL.Path == "/v1/contratos" {
+			_, _ = w.Write([]byte(`{
+				"data": [
+					{
+						"numeroControlePNCP": "76175884000187-2-000099/2026",
+						"orgaoEntidade": {"cnpj": "76175884000187", "razaoSocial": "MUNICIPIO DE PONTA GROSSA"},
+						"unidadeOrgao": {"ufSigla": "PR", "codigoIbge": "4119905"},
+						"niFornecedor": "11222333000181",
+						"nomeRazaoSocialFornecedor": "FARMA PARANA LTDA",
+						"objetoContrato": "Fornecimento de medicamentos basicos",
+						"valorGlobal": 320000,
+						"dataVigenciaInicio": "2026-01-01",
+						"dataVigenciaFim": "2027-01-01"
+					}
+				],
+				"totalRegistros": 1,
+				"totalPaginas": 1,
+				"numeroPagina": 1,
+				"paginasRestantes": 0
+			}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer pncpStub.Close()
+
+	// 3. Executa SyncRegionDeepData 2x (idempotencia)
+	pncpClient := pncp.NewClient(pncp.WithBaseURL(pncpStub.URL), pncp.WithRateLimit(50, 50))
+	for run := 1; run <= 2; run++ {
+		sum, err := pncp.SyncRegionDeepData(ctx, pncpClient, ch, pncp.DeepSyncConfig{
+			UF:            "PR",
+			IBGECodes:     []string{"4119905"},
+			MaxTenders:    10,
+			ContractDays:  90,
+			ContractPages: 1,
+		})
+		if err != nil {
+			t.Fatalf("SyncRegionDeepData run #%d erro: %v", run, err)
+		}
+		if sum.TendersScanned != 1 || sum.ItemsIngested != 2 || sum.ContractsIngested != 1 || sum.Errors != 0 {
+			t.Fatalf("SyncRegionDeepData run #%d resumo inesperado: %+v", run, sum)
+		}
+	}
+
+	// 4. Valida endpoints protegidos por Auth/RBAC e zero duplicacao
+	authSvc, _ := auth.NewService(auth.Config{Secret: "test-secret-deep-m101-32-bytes!!", TTL: time.Hour})
+	ts := httptest.NewServer(api.NewServer(ch, pg, api.WithAuth(authSvc)))
+	defer ts.Close()
+
+	// 4a. Sem login -> 401
+	unauth, _ := http.Get(ts.URL + "/api/v1/region/intelligence/rankings?uf=PR")
+	unauth.Body.Close()
+	if unauth.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("esperado 401 sem login em rankings, obtido=%d", unauth.StatusCode)
+	}
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	lResp, _ := client.Post(ts.URL+"/api/v1/auth/login", "application/json",
+		strings.NewReader(`{"email":"viewer@deep.io","password":"viewer-pass-1"}`))
+	lResp.Body.Close()
+	if lResp.StatusCode != http.StatusOK {
+		t.Fatalf("login viewer falhou: %d", lResp.StatusCode)
+	}
+
+	// 4b. GET /api/v1/tenders/items?numero_controle=... -> exatamente 2 itens (zero duplicacao apos 2x sync)
+	itResp, err := client.Get(ts.URL + "/api/v1/tenders/items?numero_controle=" + nc)
+	if err != nil {
+		t.Fatalf("GET tender items: %v", err)
+	}
+	defer itResp.Body.Close()
+	if itResp.StatusCode != http.StatusOK {
+		t.Fatalf("esperado 200 em tender items, obtido=%d", itResp.StatusCode)
+	}
+	var itOut api.TenderItemsResponse
+	if err := json.NewDecoder(itResp.Body).Decode(&itOut); err != nil {
+		t.Fatalf("decode tender items: %v", err)
+	}
+	if itOut.Count != 2 || len(itOut.Items) != 2 || itOut.Items[0].CodigoCATMAT != "267203" {
+		t.Fatalf("itens do edital inesperados: %+v", itOut)
+	}
+
+	// 4c. GET /api/v1/region/intelligence/rankings?uf=PR&ibges=4119905&niches=saude
+	rkResp, err := client.Get(ts.URL + "/api/v1/region/intelligence/rankings?uf=PR&ibges=4119905&niches=saude")
+	if err != nil {
+		t.Fatalf("GET rankings: %v", err)
+	}
+	defer rkResp.Body.Close()
+	if rkResp.StatusCode != http.StatusOK {
+		t.Fatalf("esperado 200 em rankings, obtido=%d", rkResp.StatusCode)
+	}
+	var rkOut api.RegionalRankingsResponse
+	if err := json.NewDecoder(rkResp.Body).Decode(&rkOut); err != nil {
+		t.Fatalf("decode rankings: %v", err)
+	}
+	if len(rkOut.TopItems) != 1 || rkOut.TopItems[0].CodigoCATMAT != "267203" || len(rkOut.TopCompetitors) != 1 {
+		t.Fatalf("rankings inesperados: %+v", rkOut)
+	}
+
+	t.Logf("[OK] DeepSync (2x idempotente), /tenders/items e /region/intelligence/rankings validados E2E")
 }

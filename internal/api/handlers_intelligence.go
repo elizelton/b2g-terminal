@@ -3,11 +3,13 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/elizelton/b2g-terminal/internal/contracts"
+	"github.com/elizelton/b2g-terminal/internal/pncp"
 	"github.com/elizelton/b2g-terminal/internal/storage"
 	"github.com/elizelton/b2g-terminal/internal/taxonomy"
 )
@@ -202,4 +204,130 @@ func (s *Server) handleRegionalTenders(w http.ResponseWriter, r *http.Request) {
 		TopCompetitors: res.TopCompetitors,
 		QueryMS:        elapsedMS,
 	})
+}
+
+type TenderItemsResponse struct {
+	NumeroControlePNCP string                  `json:"numero_controle_pncp"`
+	Count              int                     `json:"count"`
+	Items              []storage.EditalItemRow `json:"items"`
+	QueryMS            float64                 `json:"query_ms"`
+}
+
+func (s *Server) handleTenderItems(w http.ResponseWriter, r *http.Request) {
+	rawNC := strings.TrimSpace(r.PathValue("numero_controle"))
+	if rawNC == "" {
+		rawNC = strings.TrimSpace(r.URL.Query().Get("numero_controle"))
+	} else if unescaped, err := url.PathUnescape(rawNC); err == nil {
+		rawNC = strings.TrimSpace(unescaped)
+	}
+	if rawNC == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "numero_controle obrigatorio"})
+		return
+	}
+
+	start := time.Now()
+	items, err := s.ch.QueryEditalItens(r.Context(), rawNC)
+	elapsedMS := float64(time.Since(start).Microseconds()) / 1000.0
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, TenderItemsResponse{
+		NumeroControlePNCP: rawNC,
+		Count:              len(items),
+		Items:              items,
+		QueryMS:            elapsedMS,
+	})
+}
+
+type RegionalRankingsResponse struct {
+	UF             string                      `json:"uf"`
+	IBGECodes      []string                    `json:"ibges,omitempty"`
+	Niches         []string                    `json:"niches,omitempty"`
+	TopItems       []storage.TopItemRankingRow `json:"top_items"`
+	TopCompetitors []storage.CompetitorSummary `json:"top_competitors"`
+	QueryMS        float64                     `json:"query_ms"`
+}
+
+func (s *Server) handleRegionalRankings(w http.ResponseWriter, r *http.Request) {
+	uf := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("uf")))
+	if uf == "" {
+		uf = "PR"
+	}
+
+	ibgeList := make([]string, 0)
+	if rawIBGE := strings.TrimSpace(r.URL.Query().Get("ibge")); rawIBGE != "" {
+		ibgeList = append(ibgeList, rawIBGE)
+	}
+	if rawIBGEs := strings.TrimSpace(r.URL.Query().Get("ibges")); rawIBGEs != "" {
+		for _, part := range strings.Split(rawIBGEs, ",") {
+			if p := strings.TrimSpace(part); p != "" {
+				ibgeList = append(ibgeList, p)
+			}
+		}
+	}
+
+	nicheInput := make([]string, 0)
+	if rawNiche := strings.TrimSpace(r.URL.Query().Get("niche")); rawNiche != "" {
+		nicheInput = append(nicheInput, rawNiche)
+	}
+	if rawNiches := strings.TrimSpace(r.URL.Query().Get("niches")); rawNiches != "" {
+		for _, part := range strings.Split(rawNiches, ",") {
+			if p := strings.TrimSpace(part); p != "" {
+				nicheInput = append(nicheInput, p)
+			}
+		}
+	}
+	niches, err := taxonomy.NormalizeSlugs(nicheInput)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	limit := 15
+	if rawLim := strings.TrimSpace(r.URL.Query().Get("limit")); rawLim != "" {
+		if l, err := strconv.Atoi(rawLim); err == nil && l > 0 && l <= 50 {
+			limit = l
+		}
+	}
+
+	start := time.Now()
+	res, err := s.ch.QueryRegionalRankings(r.Context(), storage.RegionalRankingsParams{
+		UF:        uf,
+		IBGECodes: ibgeList,
+		Niches:    niches,
+		Limit:     limit,
+	})
+	elapsedMS := float64(time.Since(start).Microseconds()) / 1000.0
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, RegionalRankingsResponse{
+		UF:             uf,
+		IBGECodes:      ibgeList,
+		Niches:         niches,
+		TopItems:       res.TopItems,
+		TopCompetitors: res.TopCompetitors,
+		QueryMS:        elapsedMS,
+	})
+}
+
+func (s *Server) handleAdminDeepSync(w http.ResponseWriter, r *http.Request) {
+	if s.ch == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "clickhouse indisponivel"})
+		return
+	}
+	var cfg pncp.DeepSyncConfig
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&cfg)
+	}
+	summary, err := pncp.SyncRegionDeepData(r.Context(), pncp.NewClient(), s.ch, cfg)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, summary)
 }
