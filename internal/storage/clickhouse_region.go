@@ -5,10 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
+	"sort"
 	"strings"
+
+	"github.com/elizelton/b2g-terminal/internal/taxonomy"
 )
 
-// RegionalKPIs resume o volume real de licitacoes em uma UF ou municipio.
+// RegionalKPIs resume o volume real de licitacoes em uma UF ou macrorregiao.
 type RegionalKPIs struct {
 	TotalEditais    uint64  `json:"total_editais,string"`
 	VolumeEstimado  float64 `json:"volume_estimado"`
@@ -28,55 +32,72 @@ type RegionalTenderRow struct {
 	ModalidadeNome       string  `json:"modalidade_nome"`
 	SituacaoNome         string  `json:"situacao_nome"`
 	ObjetoCompra         string  `json:"objeto_compra"`
+	Nicho                string  `json:"nicho"`
+	NichoLabel           string  `json:"nicho_label"`
 	ValorTotalEstimado   float64 `json:"valor_total_estimado"`
 	ValorTotalHomologado float64 `json:"valor_total_homologado"`
 	DataPublicacao       string  `json:"data_publicacao"`
 }
 
-// QueryRegionalOverview busca KPIs, editais recentes filtraveis e top vencedores reais de uma regiao.
-func (s *ClickHouseStore) QueryRegionalOverview(ctx context.Context, uf, ibge, search string, limit int) (RegionalKPIs, []RegionalTenderRow, []CompetitorSummary, error) {
+// NicheBreakdownItem agrega contagem e volume estimado por nicho B2B na regiao filtrada.
+type NicheBreakdownItem struct {
+	Slug           string  `json:"slug"`
+	Label          string  `json:"label"`
+	Count          uint64  `json:"count"`
+	VolumeEstimado float64 `json:"volume_estimado"`
+}
+
+// RegionalOverviewParams encapsula filtros de macrorregiao e taxonomia no Radar.
+type RegionalOverviewParams struct {
+	UF        string
+	IBGECodes []string
+	Search    string
+	Niches    []string
+	Limit     int
+}
+
+// RegionalOverviewResult agrupa KPIs, editais classificados, breakdown de nichos e top concorrentes.
+type RegionalOverviewResult struct {
+	KPIs           RegionalKPIs
+	Tenders        []RegionalTenderRow
+	TopCompetitors []CompetitorSummary
+	NicheBreakdown []NicheBreakdownItem
+}
+
+const maxRegionalScanRows = 5000
+
+// QueryRegionalOverview busca KPIs, editais classificados por nicho, breakdown e top vencedores reais.
+func (s *ClickHouseStore) QueryRegionalOverview(ctx context.Context, params RegionalOverviewParams) (RegionalOverviewResult, error) {
+	limit := params.Limit
 	if limit <= 0 || limit > 100 {
 		limit = 25
 	}
-	ufSafe := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(uf), "'", ""))
+	ufSafe := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(params.UF), "'", ""))
 	if ufSafe == "" {
 		ufSafe = "PR"
 	}
-	ibgeSafe := strings.ReplaceAll(strings.TrimSpace(ibge), "'", "")
-	qSafe := strings.ReplaceAll(strings.TrimSpace(search), "'", "")
+	qSafe := strings.ReplaceAll(strings.TrimSpace(params.Search), "'", "")
+
+	cleanIBGEs := sanitizeStringList(params.IBGECodes)
+	nicheFilter := make(map[string]struct{}, len(params.Niches))
+	for _, n := range params.Niches {
+		n = strings.ToLower(strings.TrimSpace(n))
+		if n != "" {
+			nicheFilter[n] = struct{}{}
+		}
+	}
 
 	where := fmt.Sprintf("uf = '%s'", ufSafe)
-	if ibgeSafe != "" {
-		where += fmt.Sprintf(" AND codigo_ibge = '%s'", ibgeSafe)
+	if len(cleanIBGEs) == 1 {
+		where += fmt.Sprintf(" AND codigo_ibge = '%s'", cleanIBGEs[0])
+	} else if len(cleanIBGEs) > 1 {
+		where += fmt.Sprintf(" AND codigo_ibge IN (%s)", quotedCSV(cleanIBGEs))
 	}
 	if qSafe != "" {
 		where += fmt.Sprintf(" AND (positionCaseInsensitiveUTF8(objeto_compra, '%s') > 0 OR positionCaseInsensitiveUTF8(orgao_razao_social, '%s') > 0)", qSafe, qSafe)
 	}
 
-	// 1. KPIs agregados
-	kpiSQL := fmt.Sprintf(`
-		SELECT
-			toUInt64(count()) AS total_editais,
-			round(sum(valor_total_estimado), 2) AS volume_estimado,
-			round(sum(valor_total_homologado), 2) AS volume_homologado,
-			toUInt64(uniqExact(codigo_ibge)) AS municipios_ativos,
-			toUInt64(uniqExact(orgao_cnpj)) AS orgaos_ativos
-		FROM pncp_contratacoes FINAL
-		WHERE %s
-		FORMAT JSONEachRow`, where)
-
-	kpiOut, err := s.Exec(ctx, kpiSQL)
-	if err != nil {
-		return RegionalKPIs{}, nil, nil, err
-	}
-	var kpis RegionalKPIs
-	if strings.TrimSpace(kpiOut) != "" {
-		if err := json.Unmarshal([]byte(kpiOut), &kpis); err != nil {
-			return RegionalKPIs{}, nil, nil, fmt.Errorf("decode regional kpis: %w", err)
-		}
-	}
-
-	// 2. Editais ordenados por maior valor estimado
+	// 1. Carrega editais da macrorregiao para classificacao deterministica em Go + breakdown exato
 	tendersSQL := fmt.Sprintf(`
 		SELECT
 			numero_controle_pncp, orgao_cnpj, orgao_razao_social, uf, codigo_ibge,
@@ -87,15 +108,21 @@ func (s *ClickHouseStore) QueryRegionalOverview(ctx context.Context, uf, ibge, s
 		WHERE %s
 		ORDER BY valor_total_estimado DESC, data_publicacao DESC
 		LIMIT %d
-		FORMAT JSONEachRow`, where, limit)
+		FORMAT JSONEachRow`, where, maxRegionalScanRows)
 
 	tendersOut, err := s.Exec(ctx, tendersSQL)
 	if err != nil {
-		return kpis, nil, nil, err
+		return RegionalOverviewResult{}, err
 	}
-	tenders := []RegionalTenderRow{}
+
+	breakdownMap := make(map[string]*NicheBreakdownItem, 8)
+	tenders := make([]RegionalTenderRow, 0, limit)
+	municipiosSet := make(map[string]struct{})
+	orgaosSet := make(map[string]struct{})
+	var kpis RegionalKPIs
+
 	sc := bufio.NewScanner(strings.NewReader(tendersOut))
-	sc.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
+	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if line == "" {
@@ -103,15 +130,72 @@ func (s *ClickHouseStore) QueryRegionalOverview(ctx context.Context, uf, ibge, s
 		}
 		var row RegionalTenderRow
 		if err := json.Unmarshal([]byte(line), &row); err != nil {
-			return kpis, nil, nil, fmt.Errorf("decode tender row: %w", err)
+			return RegionalOverviewResult{}, fmt.Errorf("decode tender row: %w", err)
 		}
-		tenders = append(tenders, row)
+
+		slug, label := taxonomy.ClassifyWithLabel(row.ObjetoCompra)
+		row.Nicho = slug
+		row.NichoLabel = label
+
+		// Breakdown agrega toda a macrorregiao (independente do filtro de nicho ativo)
+		agg, ok := breakdownMap[slug]
+		if !ok {
+			agg = &NicheBreakdownItem{Slug: slug, Label: label}
+			breakdownMap[slug] = agg
+		}
+		agg.Count++
+		agg.VolumeEstimado += row.ValorTotalEstimado
+
+		// Aplica filtro de nichos selecionados nos KPIs e na tabela
+		if len(nicheFilter) > 0 {
+			if _, match := nicheFilter[slug]; !match {
+				continue
+			}
+		}
+
+		kpis.TotalEditais++
+		kpis.VolumeEstimado += row.ValorTotalEstimado
+		kpis.VolumeHomolog += row.ValorTotalHomologado
+		if row.CodigoIBGE != "" {
+			municipiosSet[row.CodigoIBGE] = struct{}{}
+		}
+		if row.OrgaoCNPJ != "" {
+			orgaosSet[row.OrgaoCNPJ] = struct{}{}
+		}
+		if len(tenders) < limit {
+			tenders = append(tenders, row)
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return RegionalOverviewResult{}, fmt.Errorf("scan regional tenders: %w", err)
 	}
 
-	// 3. Top vencedores reais na UF/municipio
+	kpis.VolumeEstimado = math.Round(kpis.VolumeEstimado*100) / 100
+	kpis.VolumeHomolog = math.Round(kpis.VolumeHomolog*100) / 100
+	kpis.MunicipiosAtivo = uint64(len(municipiosSet))
+	kpis.OrgaosAtivos = uint64(len(orgaosSet))
+
+	breakdown := make([]NicheBreakdownItem, 0, len(breakdownMap))
+	for _, item := range breakdownMap {
+		item.VolumeEstimado = math.Round(item.VolumeEstimado*100) / 100
+		breakdown = append(breakdown, *item)
+	}
+	sort.Slice(breakdown, func(i, j int) bool {
+		if breakdown[i].VolumeEstimado != breakdown[j].VolumeEstimado {
+			return breakdown[i].VolumeEstimado > breakdown[j].VolumeEstimado
+		}
+		if breakdown[i].Count != breakdown[j].Count {
+			return breakdown[i].Count > breakdown[j].Count
+		}
+		return breakdown[i].Slug < breakdown[j].Slug
+	})
+
+	// 2. Top vencedores reais na UF/macrorregiao
 	compWhere := fmt.Sprintf("uf = '%s'", ufSafe)
-	if ibgeSafe != "" {
-		compWhere += fmt.Sprintf(" AND codigo_ibge = '%s'", ibgeSafe)
+	if len(cleanIBGEs) == 1 {
+		compWhere += fmt.Sprintf(" AND codigo_ibge = '%s'", cleanIBGEs[0])
+	} else if len(cleanIBGEs) > 1 {
+		compWhere += fmt.Sprintf(" AND codigo_ibge IN (%s)", quotedCSV(cleanIBGEs))
 	}
 	topCompSQL := fmt.Sprintf(`
 		SELECT
@@ -130,7 +214,7 @@ func (s *ClickHouseStore) QueryRegionalOverview(ctx context.Context, uf, ibge, s
 
 	topCompOut, err := s.Exec(ctx, topCompSQL)
 	if err != nil {
-		return kpis, tenders, nil, err
+		return RegionalOverviewResult{}, err
 	}
 	topComp := []CompetitorSummary{}
 	sc2 := bufio.NewScanner(strings.NewReader(topCompOut))
@@ -145,5 +229,35 @@ func (s *ClickHouseStore) QueryRegionalOverview(ctx context.Context, uf, ibge, s
 		}
 	}
 
-	return kpis, tenders, topComp, nil
+	return RegionalOverviewResult{
+		KPIs:           kpis,
+		Tenders:        tenders,
+		TopCompetitors: topComp,
+		NicheBreakdown: breakdown,
+	}, nil
+}
+
+func sanitizeStringList(items []string) []string {
+	seen := make(map[string]struct{}, len(items))
+	out := make([]string, 0, len(items))
+	for _, raw := range items {
+		v := strings.ReplaceAll(strings.TrimSpace(raw), "'", "")
+		if v == "" {
+			continue
+		}
+		if _, ok := seen[v]; ok {
+			continue
+		}
+		seen[v] = struct{}{}
+		out = append(out, v)
+	}
+	return out
+}
+
+func quotedCSV(items []string) string {
+	quoted := make([]string, len(items))
+	for i, v := range items {
+		quoted[i] = "'" + v + "'"
+	}
+	return strings.Join(quoted, ", ")
 }

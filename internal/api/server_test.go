@@ -171,3 +171,31 @@ func TestAPI_StaticExportServing(t *testing.T) {
 		t.Fatalf("esperado 404 JSON em /api/v1/nao-existe, code=%d body=%s", rec4.Code, rec4.Body.String())
 	}
 }
+
+func TestTaxonomyAndRegionValidationUnit(t *testing.T) {
+	srv := NewServer(nil, nil)
+
+	// 1. GET /api/v1/taxonomy/niches retorna os 8 nichos B2B
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/taxonomy/niches", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("esperado 200 em /api/v1/taxonomy/niches, obtido=%d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), `"count":8`) || !strings.Contains(rec.Body.String(), `"obras_engenharia"`) {
+		t.Fatalf("resposta inesperada de taxonomy/niches: %s", rec.Body.String())
+	}
+
+	// 2. GET /api/v1/region/tenders com nicho invalido -> 400
+	rec2 := httptest.NewRecorder()
+	srv.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/api/v1/region/tenders?uf=PR&niches=invalido", nil))
+	if rec2.Code != http.StatusBadRequest {
+		t.Fatalf("esperado 400 para nicho invalido, obtido=%d body=%s", rec2.Code, rec2.Body.String())
+	}
+
+	// 3. GET /api/v1/tenants/demo/workspace sem Postgres retorna default inteligente
+	rec3 := httptest.NewRecorder()
+	srv.ServeHTTP(rec3, httptest.NewRequest(http.MethodGet, "/api/v1/tenants/demo/workspace", nil))
+	if rec3.Code != http.StatusOK || !strings.Contains(rec3.Body.String(), `"is_default":true`) {
+		t.Fatalf("esperado 200 default workspace, obtido=%d body=%s", rec3.Code, rec3.Body.String())
+	}
+}
