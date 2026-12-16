@@ -6,11 +6,14 @@ import { useQuery } from "@tanstack/react-query";
 import {
   Activity,
   AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
   Calculator,
   CheckCircle2,
   RefreshCw,
   Scale,
   Search,
+  Sparkles,
   TrendingDown,
 } from "lucide-react";
 import {
@@ -25,6 +28,7 @@ import {
   YAxis,
 } from "recharts";
 import { PriceBulletChart } from "@/components/analytics/price-bullet-chart";
+import { useWorkspace } from "@/components/providers/workspace-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -32,6 +36,14 @@ import { DomainTooltip } from "@/components/ui/domain-tooltip";
 import { Input } from "@/components/ui/input";
 import { KPICard } from "@/components/ui/kpi-card";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { b2gApi } from "@/lib/api";
 import {
   formatBRL,
@@ -50,9 +62,17 @@ const SAMPLE_CATMATS = [
 export function PriceIntelligence() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { workspace } = useWorkspace();
 
-  const urlCatmat = (searchParams.get("catmat") || "267203").trim();
+  const urlCatmat = (searchParams.get("catmat") || "").trim();
   const urlUF = (searchParams.get("uf") || "").toUpperCase();
+  const activeNiches = useMemo(
+    () =>
+      workspace.enabled_niches.length > 0 && workspace.enabled_niches.length < 8
+        ? workspace.enabled_niches
+        : undefined,
+    [workspace.enabled_niches],
+  );
 
   const [catmatInput, setCatmatInput] = useState(urlCatmat);
   const [unitCost, setUnitCost] = useState<string>("");
@@ -62,6 +82,27 @@ export function PriceIntelligence() {
   useEffect(() => {
     setCatmatInput(urlCatmat);
   }, [urlCatmat]);
+
+  const rankingsQuery = useQuery({
+    queryKey: [
+      "regional-rankings-prices",
+      workspace.uf,
+      workspace.ibge_codes.join(","),
+      (activeNiches ?? []).join(","),
+    ],
+    queryFn: () =>
+      b2gApi.regionalRankings({
+        uf: workspace.uf,
+        ibges: workspace.ibge_codes,
+        niches: activeNiches,
+        limit: 15,
+      }),
+  });
+
+  const rankedItems = useMemo(
+    () => rankingsQuery.data?.top_items ?? [],
+    [rankingsQuery.data],
+  );
 
   const updateParams = useCallback(
     (catmat: string, uf: string) => {
@@ -209,10 +250,30 @@ export function PriceIntelligence() {
         </form>
       </div>
 
-      {/* Exemplos rápidos */}
+      {/* Atalhos rápidos da região + voltar ao ranking */}
       <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
-        <span className="text-text-muted">Exemplos:</span>
-        {SAMPLE_CATMATS.map((ex) => (
+        {urlCatmat ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => updateParams("", urlUF)}
+            className="h-6 px-2 text-[11px]"
+          >
+            <ArrowLeft size={12} strokeWidth={1.5} />
+            Ranking de {workspace.region_name}
+          </Button>
+        ) : null}
+        <span className="text-text-muted">
+          {rankedItems.length > 0 ? "Top da região:" : "Exemplos:"}
+        </span>
+        {(rankedItems.length > 0
+          ? rankedItems.slice(0, 4).map((it) => ({
+              code: it.codigo_catmat,
+              label: it.descricao.slice(0, 32),
+            }))
+          : SAMPLE_CATMATS
+        ).map((ex) => (
           <button
             key={ex.code}
             type="button"
@@ -228,8 +289,94 @@ export function PriceIntelligence() {
         ))}
       </div>
 
-      {/* Estados Loading / Error / Empty / Data */}
-      {curveQuery.isLoading ? (
+      {/* Estados: Descoberta Guiada (sem CATMAT) / Loading / Error / Empty / Data */}
+      {!urlCatmat ? (
+        <Card>
+          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 border-b border-border-default pb-3">
+            <CardTitle className="flex items-center gap-2 text-[14px]">
+              <Sparkles size={15} strokeWidth={1.5} className="text-action" />
+              Top Itens / CATMATs Homologados em {workspace.region_name}
+            </CardTitle>
+            {rankingsQuery.data ? (
+              <Badge variant="neutral">
+                {rankedItems.length} itens · {rankingsQuery.data.query_ms.toFixed(1)}ms
+              </Badge>
+            ) : null}
+          </CardHeader>
+          {rankingsQuery.isLoading ? (
+            <CardContent className="flex flex-col gap-2 pt-4">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <Skeleton key={i} className="h-10 w-full" />
+              ))}
+            </CardContent>
+          ) : rankedItems.length === 0 ? (
+            <CardContent className="flex flex-col items-start gap-2.5 py-10">
+              <span className="text-[13px] font-medium text-text-primary">
+                Nenhum item CATMAT homologado encontrado ainda para {workspace.region_name}.
+              </span>
+              <p className="text-[12px] text-text-secondary">
+                Digite um código CATMAT acima ou clique em um dos exemplos para consultar a curva histórica nacional.
+              </p>
+            </CardContent>
+          ) : (
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>CATMAT</TableHead>
+                    <TableHead>Descrição &amp; Nicho</TableHead>
+                    <TableHead className="text-right">Amostras</TableHead>
+                    <TableHead className="text-right">Mediana p50</TableHead>
+                    <TableHead className="text-right">Faixa p25–p75</TableHead>
+                    <TableHead className="text-right">Volume Total</TableHead>
+                    <TableHead className="text-right">Ação</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {rankedItems.map((it) => (
+                    <TableRow
+                      key={it.codigo_catmat}
+                      onClick={() => updateParams(it.codigo_catmat, urlUF || workspace.uf)}
+                      className="cursor-pointer hover:bg-elevated/60"
+                    >
+                      <TableCell className="font-mono-num font-medium text-action">
+                        {it.codigo_catmat}
+                      </TableCell>
+                      <TableCell className="max-w-[420px]">
+                        <div className="truncate text-text-primary" title={it.descricao}>
+                          {it.descricao}
+                        </div>
+                        {it.nicho_label ? (
+                          <Badge variant="neutral" className="mt-1 px-1.5 py-0 text-[10px]">
+                            {it.nicho_label}
+                          </Badge>
+                        ) : null}
+                      </TableCell>
+                      <TableCell className="text-right font-mono-num text-text-secondary">
+                        {formatInteger(Number(it.amostras))}
+                      </TableCell>
+                      <TableCell className="text-right font-mono-num font-medium text-text-primary">
+                        {formatBRL(it.mediana)}
+                      </TableCell>
+                      <TableCell className="text-right font-mono-num text-[11px] text-text-muted">
+                        {formatBRL(it.p25)} – {formatBRL(it.p75)}
+                      </TableCell>
+                      <TableCell className="text-right font-mono-num font-medium text-positive">
+                        {formatCompactBRL(it.volume_total)}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-action">
+                          Analisar <ArrowRight size={12} strokeWidth={1.5} />
+                        </span>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </Card>
+      ) : curveQuery.isLoading ? (
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
           <Skeleton className="h-80 w-full lg:col-span-7" />
           <Skeleton className="h-80 w-full lg:col-span-5" />

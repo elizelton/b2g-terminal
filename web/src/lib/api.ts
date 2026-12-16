@@ -111,6 +111,52 @@ export interface TenantWorkspaceInput {
   enabled_niches: string[];
 }
 
+export interface EditalItemRow {
+  item_key: string;
+  numero_controle_pncp: string;
+  numero_item: number;
+  descricao: string;
+  material_ou_servico: string;
+  codigo_catmat: string;
+  unidade_medida: string;
+  quantidade: number;
+  valor_unitario_estimado: number;
+  valor_total_estimado: number;
+  criterio_julgamento: string;
+  uf: string;
+  codigo_ibge: string;
+  ingested_at: string;
+}
+
+export interface TenderItemsResponse {
+  numero_controle_pncp: string;
+  count: number;
+  items: EditalItemRow[];
+  query_ms: number;
+}
+
+export interface TopItemRankingRow {
+  codigo_catmat: string;
+  descricao: string;
+  nicho: string;
+  nicho_label: string;
+  amostras: number | string;
+  p25: number;
+  mediana: number;
+  p75: number;
+  volume_total: number;
+  fonte: string;
+}
+
+export interface RegionalRankingsResponse {
+  uf: string;
+  ibges?: string[];
+  niches?: string[];
+  top_items: TopItemRankingRow[];
+  top_competitors: CompetitorSummary[];
+  query_ms: number;
+}
+
 export interface ExpiringContractRow {
   numero_controle_contrato: string;
   orgao_cnpj: string;
@@ -354,6 +400,26 @@ export const b2gApi = {
     if (params?.limit) qs.set("limit", String(params.limit));
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return request<RegionalTendersResponse>(`/api/v1/region/tenders${suffix}`);
+  },
+
+  tenderItems: (numeroControle: string) =>
+    request<TenderItemsResponse>(
+      `/api/v1/tenders/items?numero_controle=${encodeURIComponent(numeroControle)}`,
+    ),
+
+  regionalRankings: (params?: {
+    uf?: string;
+    ibges?: string[];
+    niches?: string[];
+    limit?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.uf) qs.set("uf", params.uf);
+    if (params?.ibges && params.ibges.length > 0) qs.set("ibges", params.ibges.join(","));
+    if (params?.niches && params.niches.length > 0) qs.set("niches", params.niches.join(","));
+    if (params?.limit) qs.set("limit", String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<RegionalRankingsResponse>(`/api/v1/region/intelligence/rankings${suffix}`);
   },
 
   priceCurve: (catmat: string, uf?: string) => {
