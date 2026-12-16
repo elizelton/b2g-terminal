@@ -1,16 +1,21 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ArrowUpRight,
+  Building2,
   Check,
+  CheckCircle2,
   Copy,
   ExternalLink,
+  FileText,
   Gauge,
+  Package,
   Scale,
+  Users,
 } from "lucide-react";
 import { DecisionScorecard } from "@/components/analytics/decision-scorecard";
 import { Badge } from "@/components/ui/badge";
@@ -26,15 +31,24 @@ import {
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { b2gApi, type RegionalTenderRow } from "@/lib/api";
-import { formatBRL, formatCNPJ, formatDateBR, formatPercent } from "@/lib/format";
+import {
+  formatBRL,
+  formatCNPJ,
+  formatCompactBRL,
+  formatDateBR,
+  formatInteger,
+  formatPercent,
+} from "@/lib/format";
+import { cn } from "@/lib/utils";
 
 interface TenderDrawerProps {
   tender: RegionalTenderRow | null;
   onClose: () => void;
 }
 
+type DrawerTab = "resumo" | "itens" | "historico";
+
 function buildPNCPUrl(numeroControle: string): string | null {
-  // Formato PNCP: 76175884000187-1-000142/2026 -> https://pncp.gov.br/app/editais/76175884000187/2026/142
   const m = /^(\d{14})-\d+-0*(\d+)\/(\d{4})$/.exec(numeroControle.trim());
   if (!m) return null;
   const [, cnpj, seq, ano] = m;
@@ -51,11 +65,16 @@ function faixaVariant(faixa?: string) {
 
 export function TenderDrawer({ tender, onClose }: TenderDrawerProps) {
   const [copied, setCopied] = useState(false);
+  const [activeTab, setActiveTab] = useState<DrawerTab>("resumo");
 
-  const fiscalQuery = useQuery({
-    queryKey: ["organ-fiscal", tender?.codigo_ibge],
-    queryFn: () => b2gApi.organFiscal(tender!.codigo_ibge),
-    enabled: Boolean(tender?.codigo_ibge),
+  useEffect(() => {
+    setActiveTab("resumo");
+  }, [tender?.numero_controle_pncp]);
+
+  const dossierQuery = useQuery({
+    queryKey: ["tender-dossier", tender?.numero_controle_pncp],
+    queryFn: () => b2gApi.tenderDossier(tender!.numero_controle_pncp),
+    enabled: Boolean(tender?.numero_controle_pncp),
     retry: false,
   });
 
@@ -70,10 +89,11 @@ export function TenderDrawer({ tender, onClose }: TenderDrawerProps) {
     }
   };
 
-  const score = fiscalQuery.data?.score;
-  const liquidity = Math.round(score?.score ?? 0);
-  const verdict: "GO" | "AVALIAR" | "NO-GO" =
-    liquidity >= 70 ? "GO" : liquidity >= 50 ? "AVALIAR" : "NO-GO";
+  const dossier = dossierQuery.data;
+  const score = dossier?.fiscal_score;
+  const decision = dossier?.decision;
+  const items = dossier?.items ?? [];
+  const organHistory = dossier?.organ_history;
   const pncpUrl = tender ? buildPNCPUrl(tender.numero_controle_pncp) : null;
 
   return (
@@ -84,8 +104,8 @@ export function TenderDrawer({ tender, onClose }: TenderDrawerProps) {
             <SheetHeader>
               <div className="flex flex-wrap items-center gap-1.5">
                 <Badge variant="neutral">{tender.modalidade_nome || "Edital"}</Badge>
-                {tender.situacao_nome ? (
-                  <Badge variant="action">{tender.situacao_nome}</Badge>
+                {tender.nicho_label ? (
+                  <Badge variant="action">{tender.nicho_label.split(",")[0]}</Badge>
                 ) : null}
                 {score ? (
                   <Badge variant={faixaVariant(score.faixa_risco)}>
@@ -93,136 +113,346 @@ export function TenderDrawer({ tender, onClose }: TenderDrawerProps) {
                     Liquidez {score.score.toFixed(1)} · {score.faixa_risco}
                   </Badge>
                 ) : null}
+                {dossier ? (
+                  <span className="ml-auto font-mono-num text-[10px] text-text-muted">
+                    {dossier.query_ms.toFixed(1)}ms
+                  </span>
+                ) : null}
               </div>
               <SheetTitle className="mt-1">{tender.orgao_razao_social}</SheetTitle>
               <SheetDescription className="font-mono-num">
                 CNPJ {formatCNPJ(tender.orgao_cnpj)} · {tender.municipio_nome} ({tender.uf}) · IBGE{" "}
                 {tender.codigo_ibge}
               </SheetDescription>
+
+              {/* Abas Internas do Dossiê */}
+              <div className="mt-3 grid grid-cols-3 gap-1 rounded-md border border-border-default bg-canvas p-0.5">
+                {(
+                  [
+                    { id: "resumo", label: "Resumo & Veredito", icon: FileText },
+                    { id: "itens", label: `Itens (${items.length})`, icon: Package },
+                    { id: "historico", label: "Histórico Órgão", icon: Building2 },
+                  ] as const
+                ).map((t) => {
+                  const Icon = t.icon;
+                  const active = activeTab === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setActiveTab(t.id)}
+                      className={cn(
+                        "inline-flex h-7 items-center justify-center gap-1.5 rounded px-2 text-[11px] font-medium transition-colors cursor-pointer",
+                        active
+                          ? "bg-elevated text-text-primary"
+                          : "text-text-secondary hover:text-text-primary",
+                      )}
+                    >
+                      <Icon size={12} strokeWidth={1.5} />
+                      <span className="truncate">{t.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </SheetHeader>
 
             <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-5">
-              {/* Raio-X de Liquidez Lazy */}
-              {fiscalQuery.isLoading ? (
-                <div className="flex flex-col gap-2 rounded-md border border-border-default bg-surface p-4">
-                  <Skeleton className="h-3.5 w-40" />
-                  <Skeleton className="h-2 w-full" />
-                  <Skeleton className="h-2 w-4/5" />
-                  <Skeleton className="h-2 w-3/4" />
+              {dossierQuery.isLoading ? (
+                <div className="flex flex-col gap-3">
+                  <Skeleton className="h-28 w-full" />
+                  <Skeleton className="h-20 w-full" />
+                  <Skeleton className="h-24 w-full" />
                 </div>
-              ) : score ? (
-                <div className="flex flex-col gap-2.5">
-                  <DecisionScorecard
-                    verdict={verdict}
-                    liquidityScore={liquidity}
-                    marginScore={tender.valor_total_homologado > 0 ? 78 : 68}
-                    competitionScore={tender.valor_total_estimado >= 500_000 ? 74 : 65}
-                    liquidityNote={`CAPAG ${score.capag_nota || "—"}`}
-                    marginNote={
-                      tender.valor_total_homologado > 0
-                        ? "Referência homologada"
-                        : "Simular CATMAT"
-                    }
-                    competitionNote={`${tender.municipio_nome} · ${tender.uf}`}
-                  />
+              ) : activeTab === "resumo" ? (
+                <>
+                  {/* Scorecard Explicável */}
+                  {decision ? (
+                    <div className="flex flex-col gap-2.5">
+                      <DecisionScorecard
+                        verdict={decision.verdict}
+                        liquidityScore={decision.liquidity_score}
+                        marginScore={decision.margin_score}
+                        competitionScore={decision.competition_score}
+                        liquidityNote={score ? `CAPAG ${score.capag_nota || "—"}` : "Sem SICONFI"}
+                        marginNote={
+                          organHistory && Number(organHistory.amostras_desconto) > 0
+                            ? `Desconto médio ${organHistory.desconto_medio_pct.toFixed(1)}%`
+                            : "Simular CATMAT"
+                        }
+                        competitionNote={
+                          organHistory && organHistory.top_winners.length > 0
+                            ? `${organHistory.top_winners.length} vencedores habituais`
+                            : `${tender.municipio_nome} · ${tender.uf}`
+                        }
+                      />
 
-                  <div className="grid grid-cols-3 gap-2">
-                    <div className="rounded-md border border-border-default bg-surface p-2.5">
-                      <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.04em] text-text-muted">
-                        <span>CAPAG</span>
-                        <DomainTooltip term="CAPAG" />
-                      </div>
-                      <div className="mt-1 font-mono-num text-sm font-semibold text-text-primary">
-                        {score.capag_nota || "—"}
-                      </div>
-                    </div>
-                    <div className="rounded-md border border-border-default bg-surface p-2.5">
-                      <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.04em] text-text-muted">
-                        <span>RAP / RCL</span>
-                        <DomainTooltip term="RAP_RCL" />
-                      </div>
-                      <div className="mt-1 font-mono-num text-sm font-semibold text-text-primary">
-                        {score.rap_sobre_rcl_pct !== undefined
-                          ? formatPercent(score.rap_sobre_rcl_pct)
-                          : "—"}
-                      </div>
-                    </div>
-                    <div className="rounded-md border border-border-default bg-surface p-2.5">
-                      <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.04em] text-text-muted">
-                        <span>Caixa</span>
-                        <DomainTooltip term="LIQUIDEZ_FISCAL" />
-                      </div>
-                      <div className="mt-1 font-mono-num text-sm font-semibold text-text-primary">
-                        {score.cobertura_caixa !== undefined
-                          ? `${score.cobertura_caixa.toFixed(2)}x`
-                          : "—"}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex items-center gap-2 rounded-md border border-border-default bg-surface p-3 text-[12px] text-text-secondary">
-                  <AlertTriangle size={14} strokeWidth={1.5} className="shrink-0 text-warning" />
-                  <span>
-                    Score fiscal ainda não calculado para o IBGE{" "}
-                    <span className="font-mono-num text-text-primary">{tender.codigo_ibge}</span>.
-                  </span>
-                </div>
-              )}
+                      <div className="rounded-md border border-border-default bg-surface p-3">
+                        <div className="font-mono-num text-[11px] text-action">
+                          {decision.resumo}
+                        </div>
 
-              {/* Objeto Completo */}
-              <div>
-                <span className="text-[11px] font-medium uppercase tracking-[0.05em] text-text-muted">
-                  Objeto Completo
-                </span>
-                <p className="mt-1.5 text-[13px] leading-relaxed text-text-primary">
-                  {tender.objeto_compra}
-                </p>
-              </div>
+                        {decision.fatores_positivos.length > 0 ? (
+                          <ul className="mt-2.5 flex flex-col gap-1.5">
+                            {decision.fatores_positivos.map((f, idx) => (
+                              <li
+                                key={idx}
+                                className="flex items-start gap-1.5 text-[12px] text-text-secondary"
+                              >
+                                <CheckCircle2
+                                  size={13}
+                                  strokeWidth={1.75}
+                                  className="mt-0.5 shrink-0 text-positive"
+                                />
+                                <span>{f}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
 
-              <Separator />
-
-              {/* Valores e Identificação */}
-              <div className="grid grid-cols-2 gap-3">
-                <div className="rounded-md border border-border-default bg-surface p-3">
-                  <span className="text-[11px] uppercase tracking-[0.05em] text-text-muted">
-                    Valor Estimado
-                  </span>
-                  <div className="mt-1 font-mono-num text-base font-semibold text-text-primary">
-                    {formatBRL(tender.valor_total_estimado)}
-                  </div>
-                  {tender.valor_total_homologado > 0 ? (
-                    <div className="mt-0.5 font-mono-num text-[11px] text-positive">
-                      Homol. {formatBRL(tender.valor_total_homologado)}
+                        {decision.riscos.length > 0 ? (
+                          <ul className="mt-2 flex flex-col gap-1.5 border-t border-border-default/60 pt-2">
+                            {decision.riscos.map((r, idx) => (
+                              <li
+                                key={idx}
+                                className="flex items-start gap-1.5 text-[12px] text-text-secondary"
+                              >
+                                <AlertTriangle
+                                  size={13}
+                                  strokeWidth={1.75}
+                                  className="mt-0.5 shrink-0 text-warning"
+                                />
+                                <span>{r}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </div>
                     </div>
                   ) : null}
-                </div>
 
-                <div className="rounded-md border border-border-default bg-surface p-3">
-                  <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.05em] text-text-muted">
-                    <span>Controle PNCP</span>
-                    <DomainTooltip term="PNCP" />
+                  {/* Indicadores Fiscais */}
+                  {score ? (
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="rounded-md border border-border-default bg-surface p-2.5">
+                        <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.04em] text-text-muted">
+                          <span>CAPAG</span>
+                          <DomainTooltip term="CAPAG" />
+                        </div>
+                        <div className="mt-1 font-mono-num text-sm font-semibold text-text-primary">
+                          {score.capag_nota || "—"}
+                        </div>
+                      </div>
+                      <div className="rounded-md border border-border-default bg-surface p-2.5">
+                        <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.04em] text-text-muted">
+                          <span>RAP / RCL</span>
+                          <DomainTooltip term="RAP_RCL" />
+                        </div>
+                        <div className="mt-1 font-mono-num text-sm font-semibold text-text-primary">
+                          {score.rap_sobre_rcl_pct !== undefined
+                            ? formatPercent(score.rap_sobre_rcl_pct)
+                            : "—"}
+                        </div>
+                      </div>
+                      <div className="rounded-md border border-border-default bg-surface p-2.5">
+                        <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.04em] text-text-muted">
+                          <span>Caixa</span>
+                          <DomainTooltip term="LIQUIDEZ_FISCAL" />
+                        </div>
+                        <div className="mt-1 font-mono-num text-sm font-semibold text-text-primary">
+                          {score.cobertura_caixa !== undefined
+                            ? `${score.cobertura_caixa.toFixed(2)}x`
+                            : "—"}
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {/* Objeto Completo */}
+                  <div>
+                    <span className="text-[11px] font-medium uppercase tracking-[0.05em] text-text-muted">
+                      Objeto Completo
+                    </span>
+                    <p className="mt-1.5 text-[13px] leading-relaxed text-text-primary">
+                      {tender.objeto_compra}
+                    </p>
                   </div>
-                  <div className="mt-1 flex items-center gap-1.5 font-mono-num text-[11px] text-text-secondary">
-                    <span className="truncate">{tender.numero_controle_pncp}</span>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopy()}
-                      title="Copiar número de controle PNCP"
-                      className="shrink-0 rounded p-0.5 text-text-muted hover:bg-subtle hover:text-text-primary cursor-pointer"
-                    >
-                      {copied ? (
-                        <Check size={12} strokeWidth={1.75} className="text-positive" />
-                      ) : (
-                        <Copy size={12} strokeWidth={1.5} />
-                      )}
-                    </button>
+
+                  <Separator />
+
+                  {/* Valores e Controle PNCP */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="rounded-md border border-border-default bg-surface p-3">
+                      <span className="text-[11px] uppercase tracking-[0.05em] text-text-muted">
+                        Valor Estimado
+                      </span>
+                      <div className="mt-1 font-mono-num text-base font-semibold text-text-primary">
+                        {formatBRL(tender.valor_total_estimado)}
+                      </div>
+                      {tender.valor_total_homologado > 0 ? (
+                        <div className="mt-0.5 font-mono-num text-[11px] text-positive">
+                          Homol. {formatBRL(tender.valor_total_homologado)}
+                        </div>
+                      ) : null}
+                    </div>
+
+                    <div className="rounded-md border border-border-default bg-surface p-3">
+                      <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.05em] text-text-muted">
+                        <span>Controle PNCP</span>
+                        <DomainTooltip term="PNCP" />
+                      </div>
+                      <div className="mt-1 flex items-center gap-1.5 font-mono-num text-[11px] text-text-secondary">
+                        <span className="truncate">{tender.numero_controle_pncp}</span>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopy()}
+                          title="Copiar número de controle PNCP"
+                          className="shrink-0 rounded p-0.5 text-text-muted hover:bg-subtle hover:text-text-primary cursor-pointer"
+                        >
+                          {copied ? (
+                            <Check size={12} strokeWidth={1.75} className="text-positive" />
+                          ) : (
+                            <Copy size={12} strokeWidth={1.5} />
+                          )}
+                        </button>
+                      </div>
+                      <div className="mt-0.5 font-mono-num text-[11px] text-text-muted">
+                        Pub. {formatDateBR(tender.data_publicacao)}
+                      </div>
+                    </div>
                   </div>
-                  <div className="mt-0.5 font-mono-num text-[11px] text-text-muted">
-                    Pub. {formatDateBR(tender.data_publicacao)}
+                </>
+              ) : activeTab === "itens" ? (
+                <div className="flex flex-col gap-2.5">
+                  {items.length === 0 ? (
+                    <div className="rounded-md border border-border-default bg-surface p-4 text-[12px] text-text-secondary">
+                      Nenhum item detalhado coletado ainda para este edital no ClickHouse. Execute a
+                      sincronização profunda PNCP (<span className="font-mono-num">/api/v1/admin/sync/deep</span>)
+                      para baixar os itens oficiais.
+                    </div>
+                  ) : (
+                    items.map((item) => (
+                      <div
+                        key={item.item_key}
+                        className="flex flex-col gap-2 rounded-md border border-border-default bg-surface p-3"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono-num text-[11px] font-semibold text-action">
+                                Item #{item.numero_item}
+                              </span>
+                              {item.codigo_catmat ? (
+                                <Badge variant="neutral" className="px-1.5 py-0 text-[10px]">
+                                  CATMAT {item.codigo_catmat}
+                                </Badge>
+                              ) : null}
+                            </div>
+                            <p className="mt-1 text-[12px] leading-snug text-text-primary">
+                              {item.descricao}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-default/60 pt-2">
+                          <div className="flex items-center gap-3 font-mono-num text-[11px] text-text-secondary">
+                            <span>
+                              {formatInteger(item.quantidade)} {item.unidade_medida || "UN"}
+                            </span>
+                            <span>Unit. {formatBRL(item.valor_unitario_estimado)}</span>
+                            <span className="font-medium text-text-primary">
+                              Total {formatCompactBRL(item.valor_total_estimado)}
+                            </span>
+                          </div>
+                          {item.codigo_catmat ? (
+                            <Link
+                              href={`/prices/?catmat=${encodeURIComponent(item.codigo_catmat)}&uf=${encodeURIComponent(tender.uf)}`}
+                            >
+                              <Button variant="outline" size="sm" className="h-6 px-2 text-[11px]">
+                                <Scale size={11} strokeWidth={1.5} />
+                                Simular Preço
+                              </Button>
+                            </Link>
+                          ) : null}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              ) : (
+                <div className="flex flex-col gap-3">
+                  {/* Resumo Histórico do Órgão */}
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="rounded-md border border-border-default bg-surface p-2.5">
+                      <span className="text-[10px] uppercase tracking-[0.04em] text-text-muted">
+                        Editais
+                      </span>
+                      <div className="mt-1 font-mono-num text-sm font-semibold text-text-primary">
+                        {formatInteger(Number(organHistory?.total_editais ?? 0))}
+                      </div>
+                    </div>
+                    <div className="rounded-md border border-border-default bg-surface p-2.5">
+                      <span className="text-[10px] uppercase tracking-[0.04em] text-text-muted">
+                        Volume Órgão
+                      </span>
+                      <div className="mt-1 font-mono-num text-sm font-semibold text-text-primary">
+                        {formatCompactBRL(organHistory?.volume_estimado_total ?? 0)}
+                      </div>
+                    </div>
+                    <div className="rounded-md border border-border-default bg-surface p-2.5">
+                      <span className="text-[10px] uppercase tracking-[0.04em] text-text-muted">
+                        Desconto Médio
+                      </span>
+                      <div className="mt-1 font-mono-num text-sm font-semibold text-positive">
+                        {organHistory && Number(organHistory.amostras_desconto) > 0
+                          ? formatPercent(organHistory.desconto_medio_pct)
+                          : "—"}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Top Vencedores Recorrentes */}
+                  <div className="flex flex-col gap-2">
+                    <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.05em] text-text-muted">
+                      <Users size={12} strokeWidth={1.5} />
+                      Vencedores Recorrentes neste Órgão
+                    </div>
+
+                    {!organHistory || organHistory.top_winners.length === 0 ? (
+                      <div className="rounded-md border border-border-default bg-surface p-4 text-[12px] text-text-secondary">
+                        Nenhum resultado homologado registrado ainda para este órgão no ClickHouse.
+                      </div>
+                    ) : (
+                      organHistory.top_winners.map((w, idx) => (
+                        <div
+                          key={w.cnpj_vencedor}
+                          className="flex items-center justify-between gap-2 rounded-md border border-border-default bg-surface p-3"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono-num text-[11px] text-text-muted">
+                                #{idx + 1}
+                              </span>
+                              <span className="truncate text-[12px] font-medium text-text-primary">
+                                {w.razao_social || "Fornecedor PNCP"}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 font-mono-num text-[11px] text-text-muted">
+                              {formatCNPJ(w.cnpj_vencedor)} · {formatInteger(Number(w.itens_ganhos))}{" "}
+                              itens · {formatCompactBRL(w.valor_total)}
+                            </div>
+                          </div>
+                          <Link href={`/competitors/?cnpj=${w.cnpj_vencedor}`}>
+                            <Button variant="outline" size="sm" className="h-7 px-2 text-[11px]">
+                              Raio-X
+                              <ArrowUpRight size={11} strokeWidth={1.5} />
+                            </Button>
+                          </Link>
+                        </div>
+                      ))
+                    )}
                   </div>
                 </div>
-              </div>
+              )}
 
               {/* Ações Contextuais */}
               <div className="mt-auto flex flex-wrap items-center gap-2 pt-2">
