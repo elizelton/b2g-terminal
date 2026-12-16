@@ -11,13 +11,22 @@ import (
 	"github.com/elizelton/b2g-terminal/internal/contracts"
 )
 
+const DefaultPNCPItemsBaseURL = "https://pncp.gov.br/api/pncp"
+
+func (c *Client) itemsBaseURL() string {
+	if c.baseURL == DefaultBaseURL {
+		return DefaultPNCPItemsBaseURL
+	}
+	return c.baseURL
+}
+
 // FetchItens busca os itens de uma contratacao especifica no PNCP.
 func (c *Client) FetchItens(ctx context.Context, cnpjOrgao string, ano, sequencial int) ([]ItemRaw, error) {
 	cnpj, err := contracts.NormalizeCNPJ(cnpjOrgao)
 	if err != nil {
 		return nil, fmt.Errorf("cnpjOrgao invalido: %w", err)
 	}
-	endpoint := fmt.Sprintf("%s/v1/orgaos/%s/compras/%d/%d/itens", c.baseURL, cnpj, ano, sequencial)
+	endpoint := fmt.Sprintf("%s/v1/orgaos/%s/compras/%d/%d/itens?pagina=1&tamanhoPagina=50", c.itemsBaseURL(), cnpj, ano, sequencial)
 	var items []ItemRaw
 	if err := c.getJSONWithRetry(ctx, endpoint, &items); err != nil {
 		return nil, err
@@ -31,7 +40,7 @@ func (c *Client) FetchResultadosItem(ctx context.Context, cnpjOrgao string, ano,
 	if err != nil {
 		return nil, fmt.Errorf("cnpjOrgao invalido: %w", err)
 	}
-	endpoint := fmt.Sprintf("%s/v1/orgaos/%s/compras/%d/%d/itens/%d/resultados", c.baseURL, cnpj, ano, sequencial, numeroItem)
+	endpoint := fmt.Sprintf("%s/v1/orgaos/%s/compras/%d/%d/itens/%d/resultados", c.itemsBaseURL(), cnpj, ano, sequencial, numeroItem)
 	var resultados []ResultadoRaw
 	if err := c.getJSONWithRetry(ctx, endpoint, &resultados); err != nil {
 		return nil, err

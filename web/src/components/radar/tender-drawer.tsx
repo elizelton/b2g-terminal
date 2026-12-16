@@ -151,6 +151,7 @@ export function TenderDrawer({ tender, decisionRecord, onClose }: TenderDrawerPr
   const decision = dossier?.decision;
   const items = dossier?.items ?? [];
   const organHistory = dossier?.organ_history;
+  const firstCatmatItem = items.find((it) => Boolean(it.codigo_catmat?.trim()));
   const pncpUrl = tender ? buildPNCPUrl(tender.numero_controle_pncp) : null;
 
   return (
@@ -601,15 +602,39 @@ export function TenderDrawer({ tender, decisionRecord, onClose }: TenderDrawerPr
                 </div>
               )}
 
-              {/* Ações Contextuais */}
+              {/* Ações Contextuais Inteligentes */}
               <div className="mt-auto flex flex-wrap items-center gap-2 pt-2">
-                <Link href="/prices/" className="flex-1">
-                  <Button variant="primary" size="md" className="w-full">
-                    <Scale size={14} strokeWidth={1.5} />
-                    Simular Lance CATMAT
-                    <ArrowUpRight size={14} strokeWidth={1.5} />
+                {firstCatmatItem ? (
+                  <Link
+                    href={`/prices/?catmat=${encodeURIComponent(firstCatmatItem.codigo_catmat)}&uf=${encodeURIComponent(tender.uf)}`}
+                    className="flex-1"
+                  >
+                    <Button variant="primary" size="md" className="w-full">
+                      <Scale size={14} strokeWidth={1.5} />
+                      Simular Preço (CATMAT {firstCatmatItem.codigo_catmat})
+                      <ArrowUpRight size={14} strokeWidth={1.5} />
+                    </Button>
+                  </Link>
+                ) : items.length > 0 && activeTab !== "itens" ? (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="md"
+                    className="flex-1"
+                    onClick={() => setActiveTab("itens")}
+                  >
+                    <Package size={14} strokeWidth={1.5} />
+                    Ver {items.length} Itens do Edital
                   </Button>
-                </Link>
+                ) : (
+                  <Link href={`/prices/?uf=${encodeURIComponent(tender.uf)}`} className="flex-1">
+                    <Button variant="outline" size="md" className="w-full">
+                      <Scale size={14} strokeWidth={1.5} />
+                      Preços da Região ({tender.uf})
+                      <ArrowUpRight size={14} strokeWidth={1.5} />
+                    </Button>
+                  </Link>
+                )}
                 <Link href={`/fiscal/?ibge=${tender.codigo_ibge}`}>
                   <Button variant="outline" size="md">
                     <Gauge size={14} strokeWidth={1.5} />

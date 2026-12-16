@@ -86,13 +86,17 @@ func SyncRegionDeepData(ctx context.Context, client *Client, ch *storage.ClickHo
 			if valTotal <= 0 && it.Quantidade > 0 && it.ValorUnitarioEstimado > 0 {
 				valTotal = it.Quantidade * it.ValorUnitarioEstimado
 			}
+			catCode := strings.TrimSpace(it.CodigoCatalogo)
+			if catCode == "" {
+				catCode = strings.TrimSpace(it.CatalogoCodigoItem)
+			}
 			rows = append(rows, storage.EditalItemRow{
 				ItemKey:               fmt.Sprintf("%s#%d", t.NumeroControlePNCP, it.NumeroItem),
 				NumeroControlePNCP:    t.NumeroControlePNCP,
 				NumeroItem:            uint32(it.NumeroItem),
 				Descricao:             strings.TrimSpace(it.Descricao),
 				MaterialOuServico:     strings.TrimSpace(it.MaterialOuServico),
-				CodigoCATMAT:          strings.TrimSpace(it.CodigoCatalogo),
+				CodigoCATMAT:          catCode,
 				UnidadeMedida:         strings.TrimSpace(it.UnidadeMedida),
 				Quantidade:            it.Quantidade,
 				ValorUnitarioEstimado: it.ValorUnitarioEstimado,
