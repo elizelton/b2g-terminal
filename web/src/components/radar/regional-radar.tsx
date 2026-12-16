@@ -14,13 +14,16 @@ import {
 } from "@tanstack/react-table";
 import {
   AlertTriangle,
+  ArrowRight,
   ArrowUpDown,
   Bookmark,
   CalendarClock,
+  Check,
   CheckCircle2,
   Circle,
   Clock,
   FileText,
+  GitCompareArrows,
   Landmark,
   MapPin,
   Radar,
@@ -119,6 +122,15 @@ export function RegionalRadar() {
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [inspectedTender, setInspectedTender] = useState<RegionalTenderRow | null>(null);
   const [hideChecklist, setHideChecklist] = useState(false);
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+
+  const toggleCompare = useCallback((nc: string) => {
+    setCompareIds((prev) => {
+      if (prev.includes(nc)) return prev.filter((id) => id !== nc);
+      if (prev.length >= 4) return prev;
+      return [...prev, nc];
+    });
+  }, []);
 
   const updateParams = useCallback(
     (patch: Record<string, string>) => {
@@ -257,6 +269,32 @@ export function RegionalRadar() {
   const columns = useMemo<ColumnDef<RegionalTenderRow>[]>(
     () => [
       {
+        id: "compare_select",
+        header: () => <span className="sr-only">Comparar</span>,
+        cell: ({ row }) => {
+          const nc = row.original.numero_controle_pncp;
+          const checked = compareIds.includes(nc);
+          return (
+            <button
+              type="button"
+              aria-label={`Selecionar ${row.original.orgao_razao_social} para comparar`}
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleCompare(nc);
+              }}
+              className={cn(
+                "inline-flex h-4 w-4 items-center justify-center rounded border transition-colors cursor-pointer",
+                checked
+                  ? "border-action bg-action text-canvas"
+                  : "border-border-strong bg-canvas text-transparent hover:border-action",
+              )}
+            >
+              <Check size={11} strokeWidth={2.5} />
+            </button>
+          );
+        },
+      },
+      {
         accessorKey: "orgao_razao_social",
         header: "Órgão / Município",
         cell: ({ row }) => (
@@ -356,7 +394,7 @@ export function RegionalRadar() {
         ),
       },
     ],
-    [decisionsMap],
+    [decisionsMap, compareIds, toggleCompare],
   );
 
   const table = useReactTable({
@@ -921,6 +959,44 @@ export function RegionalRadar() {
         }
         onClose={() => setInspectedTender(null)}
       />
+
+      {/* Barra Flutuante de Comparação Múltipla (2 a 4 editais) */}
+      {compareIds.length > 0 ? (
+        <div className="fixed bottom-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-lg border border-action/50 bg-surface/95 px-4 py-2.5 shadow-xl backdrop-blur">
+          <div className="flex items-center gap-2 text-[12px] text-text-primary">
+            <GitCompareArrows size={15} strokeWidth={1.5} className="text-action" />
+            <span className="font-medium">
+              {compareIds.length} selecionada{compareIds.length > 1 ? "s" : ""}
+            </span>
+            <span className="hidden font-mono-num text-[11px] text-text-muted sm:inline">
+              (selecione de 2 a 4)
+            </span>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => setCompareIds([])}
+            className="h-7 px-2 text-[11px]"
+          >
+            Limpar
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={compareIds.length < 2}
+            onClick={() =>
+              router.push(
+                `/compare/?ids=${compareIds.map((id) => encodeURIComponent(id)).join(",")}`,
+              )
+            }
+            className="h-7 px-3 text-[12px]"
+          >
+            Comparar {compareIds.length} selecionadas
+            <ArrowRight size={12} strokeWidth={1.5} />
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }
