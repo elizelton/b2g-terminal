@@ -1,0 +1,168 @@
+package pncp
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/elizelton/b2g-terminal/internal/storage"
+)
+
+// DeepSyncConfig controla a coleta profunda de itens de editais e contratos reais para uma macrorregiao.
+type DeepSyncConfig struct {
+	UF            string   `json:"uf"`
+	IBGECodes     []string `json:"ibge_codes"`
+	MaxTenders    int      `json:"max_tenders"`
+	ContractDays  int      `json:"contract_days"`
+	ContractPages int      `json:"contract_pages"`
+}
+
+// DeepSyncSummary resume o resultado de uma execucao de coleta profunda PNCP.
+type DeepSyncSummary struct {
+	UF                string `json:"uf"`
+	TendersScanned    int    `json:"tenders_scanned"`
+	ItemsIngested     int    `json:"items_ingested"`
+	ContractsIngested int    `json:"contracts_ingested"`
+	Errors            int    `json:"errors"`
+}
+
+// SyncRegionDeepData busca itens reais dos editais da macrorregiao e contratos vigentes no PNCP.
+func SyncRegionDeepData(ctx context.Context, client *Client, ch *storage.ClickHouseStore, cfg DeepSyncConfig) (DeepSyncSummary, error) {
+	if client == nil || ch == nil {
+		return DeepSyncSummary{}, fmt.Errorf("client e clickhouse store sao obrigatorios")
+	}
+	uf := strings.ToUpper(strings.TrimSpace(cfg.UF))
+	if uf == "" {
+		uf = "PR"
+	}
+	if cfg.MaxTenders <= 0 || cfg.MaxTenders > 100 {
+		cfg.MaxTenders = 20
+	}
+	if cfg.ContractDays <= 0 || cfg.ContractDays > 365 {
+		cfg.ContractDays = 90
+	}
+	if cfg.ContractPages <= 0 || cfg.ContractPages > 20 {
+		cfg.ContractPages = 3
+	}
+
+	summary := DeepSyncSummary{UF: uf}
+	now := time.Now().UTC()
+	nowStr := storage.FormatCHTime(now)
+
+	// 1. Coleta itens dos principais editais ja presentes na macrorregiao
+	overview, err := ch.QueryRegionalOverview(ctx, storage.RegionalOverviewParams{
+		UF:        uf,
+		IBGECodes: cfg.IBGECodes,
+		Limit:     cfg.MaxTenders,
+	})
+	if err != nil {
+		return summary, fmt.Errorf("listar editais da macrorregiao: %w", err)
+	}
+
+	for _, t := range overview.Tenders {
+		cnpj, ano, seq, parseErr := ParseNumeroControlePNCP(t.NumeroControlePNCP)
+		if parseErr != nil {
+			summary.Errors++
+			continue
+		}
+		summary.TendersScanned++
+
+		rawItems, fetchErr := client.FetchItens(ctx, cnpj, ano, seq)
+		if fetchErr != nil {
+			summary.Errors++
+			continue
+		}
+		if len(rawItems) == 0 {
+			continue
+		}
+
+		rows := make([]storage.EditalItemRow, 0, len(rawItems))
+		for _, it := range rawItems {
+			if it.NumeroItem <= 0 {
+				continue
+			}
+			valTotal := it.ValorTotal
+			if valTotal <= 0 && it.Quantidade > 0 && it.ValorUnitarioEstimado > 0 {
+				valTotal = it.Quantidade * it.ValorUnitarioEstimado
+			}
+			rows = append(rows, storage.EditalItemRow{
+				ItemKey:               fmt.Sprintf("%s#%d", t.NumeroControlePNCP, it.NumeroItem),
+				NumeroControlePNCP:    t.NumeroControlePNCP,
+				NumeroItem:            uint32(it.NumeroItem),
+				Descricao:             strings.TrimSpace(it.Descricao),
+				MaterialOuServico:     strings.TrimSpace(it.MaterialOuServico),
+				CodigoCATMAT:          strings.TrimSpace(it.CodigoCatalogo),
+				UnidadeMedida:         strings.TrimSpace(it.UnidadeMedida),
+				Quantidade:            it.Quantidade,
+				ValorUnitarioEstimado: it.ValorUnitarioEstimado,
+				ValorTotalEstimado:    valTotal,
+				CriterioJulgamento:    strings.TrimSpace(it.CriterioJulgamentoNome),
+				UF:                    t.UF,
+				CodigoIBGE:            t.CodigoIBGE,
+				IngestedAt:            nowStr,
+			})
+		}
+
+		if len(rows) > 0 {
+			if insErr := ch.InsertEditalItensBatch(ctx, rows); insErr != nil {
+				summary.Errors++
+				continue
+			}
+			summary.ItemsIngested += len(rows)
+		}
+	}
+
+	// 2. Coleta contratos vigentes reais na janela configurada filtrando pela macrorregiao
+	ibgeSet := make(map[string]struct{}, len(cfg.IBGECodes))
+	for _, code := range cfg.IBGECodes {
+		if c := strings.TrimSpace(code); c != "" {
+			ibgeSet[c] = struct{}{}
+		}
+	}
+
+	dataFinal := now.Format("20060102")
+	dataInicial := now.AddDate(0, 0, -cfg.ContractDays).Format("20060102")
+
+	for page := 1; page <= cfg.ContractPages; page++ {
+		resp, fetchErr := client.FetchContratos(ctx, dataInicial, dataFinal, page, 50)
+		if fetchErr != nil {
+			summary.Errors++
+			break
+		}
+		if len(resp.Data) == 0 {
+			break
+		}
+
+		batch := make([]storage.ContratoRow, 0, len(resp.Data))
+		for _, raw := range resp.Data {
+			row, ok := NormalizeContrato(raw, now)
+			if !ok {
+				continue
+			}
+			if row.UF != uf {
+				continue
+			}
+			if len(ibgeSet) > 0 {
+				if _, match := ibgeSet[row.CodigoIBGE]; !match {
+					continue
+				}
+			}
+			batch = append(batch, row)
+		}
+
+		if len(batch) > 0 {
+			if insErr := ch.InsertContratosBatch(ctx, batch); insErr != nil {
+				summary.Errors++
+			} else {
+				summary.ContractsIngested += len(batch)
+			}
+		}
+
+		if resp.PaginasRestante <= 0 {
+			break
+		}
+	}
+
+	return summary, nil
+}

@@ -77,11 +77,15 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /api/v1/admin/users", s.protect(http.HandlerFunc(s.handleAdminListUsers), adminOnly...))
 	s.mux.Handle("POST /api/v1/admin/users", s.protect(http.HandlerFunc(s.handleAdminCreateUser), adminOnly...))
 	s.mux.Handle("PATCH /api/v1/admin/users/{id}", s.protect(http.HandlerFunc(s.handleAdminUpdateUser), adminOnly...))
+	s.mux.Handle("POST /api/v1/admin/sync/deep", s.protect(http.HandlerFunc(s.handleAdminDeepSync), adminOnly...))
 
 	// Inteligencia B2G (viewer, analyst, admin)
 	allRoles := []auth.Role{auth.RoleViewer, auth.RoleAnalyst, auth.RoleAdmin}
 	s.mux.Handle("GET /api/v1/taxonomy/niches", s.protect(http.HandlerFunc(s.handleListTaxonomyNiches), allRoles...))
 	s.mux.Handle("GET /api/v1/region/tenders", s.protect(http.HandlerFunc(s.handleRegionalTenders), allRoles...))
+	s.mux.Handle("GET /api/v1/region/intelligence/rankings", s.protect(http.HandlerFunc(s.handleRegionalRankings), allRoles...))
+	s.mux.Handle("GET /api/v1/tenders/items", s.protect(http.HandlerFunc(s.handleTenderItems), allRoles...))
+	s.mux.Handle("GET /api/v1/tenders/{numero_controle}/items", s.protect(http.HandlerFunc(s.handleTenderItems), allRoles...))
 	s.mux.Handle("GET /api/v1/prices/curve", s.protect(http.HandlerFunc(s.handlePriceCurve), allRoles...))
 	s.mux.Handle("GET /api/v1/competitors/{cnpj}", s.protect(http.HandlerFunc(s.handleCompetitor), allRoles...))
 	s.mux.Handle("GET /api/v1/organs/{codigo_ibge}/fiscal", s.protect(http.HandlerFunc(s.handleOrganFiscal), allRoles...))

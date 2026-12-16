@@ -3,6 +3,7 @@ package pncp
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,9 +18,36 @@ type ItemRaw struct {
 	CodigoCatalogo        string  `json:"codigoCatalogo"`
 	UnidadeMedida         string  `json:"unidadeMedida"`
 	Quantidade            float64 `json:"quantidade"`
-	ValorUnitarioEstimado float64 `json:"valorUnitarioEstimado"`
-	ValorTotal            float64 `json:"valorTotal"`
-	BeneficioMicroEmpresa bool    `json:"beneficioMicroEmpresa"`
+	ValorUnitarioEstimado  float64 `json:"valorUnitarioEstimado"`
+	ValorTotal             float64 `json:"valorTotal"`
+	CriterioJulgamentoNome string  `json:"criterioJulgamentoNome"`
+	BeneficioMicroEmpresa  bool    `json:"beneficioMicroEmpresa"`
+}
+
+// ParseNumeroControlePNCP extrai (cnpj, ano, sequencial) do formato "{cnpj}-1-{seq}/{ano}".
+func ParseNumeroControlePNCP(nc string) (string, int, int, error) {
+	nc = strings.TrimSpace(nc)
+	slashParts := strings.Split(nc, "/")
+	if len(slashParts) != 2 {
+		return "", 0, 0, fmt.Errorf("numeroControlePNCP invalido (esperado cnpj-1-seq/ano): %q", nc)
+	}
+	ano, err := strconv.Atoi(strings.TrimSpace(slashParts[1]))
+	if err != nil || ano < 2000 || ano > 2100 {
+		return "", 0, 0, fmt.Errorf("ano invalido em numeroControlePNCP %q", nc)
+	}
+	dashParts := strings.Split(slashParts[0], "-")
+	if len(dashParts) != 3 {
+		return "", 0, 0, fmt.Errorf("prefixo invalido em numeroControlePNCP %q", nc)
+	}
+	cnpj, err := contracts.NormalizeCNPJ(dashParts[0])
+	if err != nil {
+		return "", 0, 0, fmt.Errorf("cnpj invalido em numeroControlePNCP %q: %w", nc, err)
+	}
+	seq, err := strconv.Atoi(strings.TrimSpace(dashParts[2]))
+	if err != nil || seq <= 0 {
+		return "", 0, 0, fmt.Errorf("sequencial invalido em numeroControlePNCP %q", nc)
+	}
+	return cnpj, ano, seq, nil
 }
 
 // ResultadoRaw espelha o payload de .../itens/{numeroItem}/resultados.
