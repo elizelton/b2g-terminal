@@ -12,7 +12,9 @@ import {
   Check,
   CheckCircle2,
   GitCompareArrows,
+  Lock,
   Scale,
+  ShieldCheck,
   XCircle,
 } from "lucide-react";
 import { useAuth } from "@/components/providers/auth-provider";
@@ -330,9 +332,17 @@ export function TenderComparator() {
               >
                 <CardHeader className="border-b border-border-default pb-3">
                   <div className="flex items-center justify-between gap-2">
-                    <Badge variant={isBestOverall ? "positive" : "neutral"}>
-                      {isBestOverall ? "Recomendação Principal" : `Opção #${idx + 1}`}
-                    </Badge>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge variant={isBestOverall ? "positive" : "neutral"}>
+                        {isBestOverall ? "Recomendação Principal" : `Opção #${idx + 1}`}
+                      </Badge>
+                      {item.has_orcamento_sigiloso ? (
+                        <Badge variant="warning">
+                          <Lock size={10} strokeWidth={1.5} />
+                          Orçamento sigiloso
+                        </Badge>
+                      ) : null}
+                    </div>
                     <div className="text-right font-mono-num">
                       <span className="text-[10px] uppercase text-text-muted">Aderência</span>
                       <div
@@ -373,6 +383,19 @@ export function TenderComparator() {
                         {item.niche_match ? "Nicho ativo" : "Fora do nicho"}
                       </Badge>
                     </div>
+                  </div>
+
+                  {/* Critério 3: Vantagem ME/EPP */}
+                  <div className="flex items-center justify-between border-b border-border-default/60 pb-2">
+                    <span className="text-text-muted">Vantagem ME/EPP</span>
+                    {item.has_me_epp_benefit ? (
+                      <Badge variant="positive">
+                        <ShieldCheck size={11} strokeWidth={1.5} />
+                        {item.me_epp_benefit_label || "ME/EPP"}
+                      </Badge>
+                    ) : (
+                      <span className="text-text-secondary">Ampla concorrência</span>
+                    )}
                   </div>
 
                   {/* Critério 3: Pagamento */}

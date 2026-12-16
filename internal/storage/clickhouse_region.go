@@ -37,6 +37,35 @@ type RegionalTenderRow struct {
 	ValorTotalEstimado   float64 `json:"valor_total_estimado"`
 	ValorTotalHomologado float64 `json:"valor_total_homologado"`
 	DataPublicacao       string  `json:"data_publicacao"`
+	HasMEEPPBenefit      bool    `json:"has_me_epp_benefit"`
+	MEEPPBenefitLabel    string  `json:"me_epp_benefit_label,omitempty"`
+	MEEPPExclusivoItens  int     `json:"me_epp_exclusivo_itens"`
+	CotaReservadaItens   int     `json:"cota_reservada_itens"`
+	HasOrcamentoSigiloso bool    `json:"has_orcamento_sigiloso"`
+}
+
+// ApplyTenderBenefit aplica a regra de beneficio ME/EPP (LC 123/2006) e sigilo sobre um edital.
+func ApplyTenderBenefit(row *RegionalTenderRow, sum EditalBenefitSummary) {
+	if row == nil {
+		return
+	}
+	row.MEEPPExclusivoItens = sum.MEEPPExclusivoItens
+	row.CotaReservadaItens = sum.CotaReservadaItens
+	row.HasOrcamentoSigiloso = sum.HasOrcamentoSigiloso
+	switch {
+	case sum.MEEPPExclusivoItens > 0:
+		row.HasMEEPPBenefit = true
+		row.MEEPPBenefitLabel = "Exclusivo ME/EPP"
+	case sum.CotaReservadaItens > 0:
+		row.HasMEEPPBenefit = true
+		row.MEEPPBenefitLabel = "Cota ME/EPP"
+	case row.ValorTotalEstimado > 0 && row.ValorTotalEstimado <= 80000:
+		row.HasMEEPPBenefit = true
+		row.MEEPPBenefitLabel = "Faixa ME/EPP (≤ R$ 80k)"
+	default:
+		row.HasMEEPPBenefit = false
+		row.MEEPPBenefitLabel = ""
+	}
 }
 
 // NicheBreakdownItem agrega contagem e volume estimado por nicho B2B na regiao filtrada.
@@ -53,6 +82,7 @@ type RegionalOverviewParams struct {
 	IBGECodes []string
 	Search    string
 	Niches    []string
+	MEEPPOnly bool
 	Limit     int
 }
 
@@ -116,7 +146,8 @@ func (s *ClickHouseStore) QueryRegionalOverview(ctx context.Context, params Regi
 	}
 
 	breakdownMap := make(map[string]*NicheBreakdownItem, 8)
-	tenders := make([]RegionalTenderRow, 0, limit)
+	eligible := make([]RegionalTenderRow, 0, limit)
+	eligibleIDs := make([]string, 0, limit)
 	municipiosSet := make(map[string]struct{})
 	orgaosSet := make(map[string]struct{})
 	var kpis RegionalKPIs
@@ -153,21 +184,62 @@ func (s *ClickHouseStore) QueryRegionalOverview(ctx context.Context, params Regi
 			}
 		}
 
-		kpis.TotalEditais++
-		kpis.VolumeEstimado += row.ValorTotalEstimado
-		kpis.VolumeHomolog += row.ValorTotalHomologado
-		if row.CodigoIBGE != "" {
-			municipiosSet[row.CodigoIBGE] = struct{}{}
-		}
-		if row.OrgaoCNPJ != "" {
-			orgaosSet[row.OrgaoCNPJ] = struct{}{}
-		}
-		if len(tenders) < limit {
-			tenders = append(tenders, row)
-		}
+		eligible = append(eligible, row)
+		eligibleIDs = append(eligibleIDs, row.NumeroControlePNCP)
 	}
 	if err := sc.Err(); err != nil {
 		return RegionalOverviewResult{}, fmt.Errorf("scan regional tenders: %w", err)
+	}
+
+	tenders := make([]RegionalTenderRow, 0, limit)
+	if params.MEEPPOnly {
+		summaries, err := s.QueryEditalBenefitSummaries(ctx, eligibleIDs)
+		if err != nil {
+			return RegionalOverviewResult{}, err
+		}
+		for i := range eligible {
+			ApplyTenderBenefit(&eligible[i], summaries[eligible[i].NumeroControlePNCP])
+			if !eligible[i].HasMEEPPBenefit {
+				continue
+			}
+			row := eligible[i]
+			kpis.TotalEditais++
+			kpis.VolumeEstimado += row.ValorTotalEstimado
+			kpis.VolumeHomolog += row.ValorTotalHomologado
+			if row.CodigoIBGE != "" {
+				municipiosSet[row.CodigoIBGE] = struct{}{}
+			}
+			if row.OrgaoCNPJ != "" {
+				orgaosSet[row.OrgaoCNPJ] = struct{}{}
+			}
+			if len(tenders) < limit {
+				tenders = append(tenders, row)
+			}
+		}
+	} else {
+		tenderIDs := make([]string, 0, limit)
+		for _, row := range eligible {
+			kpis.TotalEditais++
+			kpis.VolumeEstimado += row.ValorTotalEstimado
+			kpis.VolumeHomolog += row.ValorTotalHomologado
+			if row.CodigoIBGE != "" {
+				municipiosSet[row.CodigoIBGE] = struct{}{}
+			}
+			if row.OrgaoCNPJ != "" {
+				orgaosSet[row.OrgaoCNPJ] = struct{}{}
+			}
+			if len(tenders) < limit {
+				tenders = append(tenders, row)
+				tenderIDs = append(tenderIDs, row.NumeroControlePNCP)
+			}
+		}
+		summaries, err := s.QueryEditalBenefitSummaries(ctx, tenderIDs)
+		if err != nil {
+			return RegionalOverviewResult{}, err
+		}
+		for i := range tenders {
+			ApplyTenderBenefit(&tenders[i], summaries[tenders[i].NumeroControlePNCP])
+		}
 	}
 
 	kpis.VolumeEstimado = math.Round(kpis.VolumeEstimado*100) / 100

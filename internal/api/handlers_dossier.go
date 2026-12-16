@@ -116,9 +116,21 @@ func ComputeExplainableVerdict(
 	}
 
 	catmatItems := 0
+	exclusivoCount := 0
+	cotaCount := 0
+	sigilosoCount := 0
 	for _, it := range items {
 		if strings.TrimSpace(it.CodigoCATMAT) != "" {
 			catmatItems++
+		}
+		if it.IsMEEPPExclusivo > 0 {
+			exclusivoCount++
+		}
+		if it.IsCotaReservada > 0 {
+			cotaCount++
+		}
+		if it.OrcamentoSigiloso > 0 {
+			sigilosoCount++
 		}
 	}
 	if len(items) > 0 {
@@ -126,6 +138,17 @@ func ComputeExplainableVerdict(
 		positivos = append(positivos, fmt.Sprintf("%d itens detalhados coletados (%d com código CATMAT para simulação)", len(items), catmatItems))
 	} else {
 		riscos = append(riscos, "Itens detalhados do edital ainda não coletados — rode a sincronização profunda PNCP")
+	}
+
+	if exclusivoCount > 0 || cotaCount > 0 {
+		competitionScore = min(100, competitionScore+6)
+		positivos = append(positivos, fmt.Sprintf("Vantagem legal ME/EPP (LC 123/2006): %d itens exclusivos e %d em cota reservada", exclusivoCount, cotaCount))
+	} else if tender.ValorTotalEstimado > 0 && tender.ValorTotalEstimado <= 80000 {
+		competitionScore = min(100, competitionScore+4)
+		positivos = append(positivos, "Valor estimado até R$ 80 mil — faixa elegível a exclusividade ME/EPP (LC 123/2006)")
+	}
+	if sigilosoCount > 0 {
+		riscos = append(riscos, fmt.Sprintf("Orçamento sigiloso em %d itens — exige cotação própria antes do lance", sigilosoCount))
 	}
 
 	scoreTotal := int(math.Round(float64(liquidityScore)*0.45 + float64(marginScore)*0.30 + float64(competitionScore)*0.25))
@@ -176,6 +199,7 @@ func (s *Server) handleTenderDossier(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	storage.ApplyTenderBenefit(tender, storage.SummarizeEditalItemsBenefits(items))
 
 	var fiscal *storage.FiscalScoreRow
 	if strings.TrimSpace(tender.CodigoIBGE) != "" {

@@ -71,6 +71,11 @@ export interface RegionalTenderRow {
   valor_total_estimado: number;
   valor_total_homologado: number;
   data_publicacao: string;
+  has_me_epp_benefit?: boolean;
+  me_epp_benefit_label?: string;
+  me_epp_exclusivo_itens?: number;
+  cota_reservada_itens?: number;
+  has_orcamento_sigiloso?: boolean;
 }
 
 export interface NicheBreakdownItem {
@@ -126,6 +131,10 @@ export interface EditalItemRow {
   uf: string;
   codigo_ibge: string;
   ingested_at: string;
+  tipo_beneficio_nome?: string;
+  is_me_epp_exclusivo?: number;
+  is_cota_reservada?: number;
+  orcamento_sigiloso?: number;
 }
 
 export interface TenderItemsResponse {
@@ -224,6 +233,9 @@ export interface ComparedTenderItem {
   region_match: boolean;
   adherence_score: number;
   highlights: string[];
+  has_me_epp_benefit?: boolean;
+  me_epp_benefit_label?: string;
+  has_orcamento_sigiloso?: boolean;
 }
 
 export interface CompareHighlights {
@@ -488,6 +500,7 @@ export const b2gApi = {
     ibges?: string[];
     niches?: string[];
     q?: string;
+    me_epp_only?: boolean;
     limit?: number;
   }) => {
     const qs = new URLSearchParams();
@@ -496,6 +509,7 @@ export const b2gApi = {
     if (params?.ibges && params.ibges.length > 0) qs.set("ibges", params.ibges.join(","));
     if (params?.niches && params.niches.length > 0) qs.set("niches", params.niches.join(","));
     if (params?.q) qs.set("q", params.q);
+    if (params?.me_epp_only) qs.set("me_epp_only", "true");
     if (params?.limit) qs.set("limit", String(params.limit));
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return request<RegionalTendersResponse>(`/api/v1/region/tenders${suffix}`);

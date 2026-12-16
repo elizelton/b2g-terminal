@@ -123,6 +123,7 @@ type RegionalTendersResponse struct {
 	CodigoIBGE     string                       `json:"codigo_ibge,omitempty"`
 	IBGECodes      []string                     `json:"ibges,omitempty"`
 	Niches         []string                     `json:"niches,omitempty"`
+	MEEPPOnly      bool                         `json:"me_epp_only,omitempty"`
 	Query          string                       `json:"q,omitempty"`
 	KPIs           storage.RegionalKPIs         `json:"kpis"`
 	NicheBreakdown []storage.NicheBreakdownItem `json:"niche_breakdown"`
@@ -171,6 +172,8 @@ func (s *Server) handleRegionalTenders(w http.ResponseWriter, r *http.Request) {
 	}
 
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	meEPPParam := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("me_epp_only")))
+	meEPPOnly := meEPPParam == "true" || meEPPParam == "1"
 	limit := 25
 	if rawLim := strings.TrimSpace(r.URL.Query().Get("limit")); rawLim != "" {
 		if l, err := strconv.Atoi(rawLim); err == nil && l > 0 && l <= 100 {
@@ -184,6 +187,7 @@ func (s *Server) handleRegionalTenders(w http.ResponseWriter, r *http.Request) {
 		IBGECodes: ibgeList,
 		Search:    q,
 		Niches:    niches,
+		MEEPPOnly: meEPPOnly,
 		Limit:     limit,
 	})
 	elapsedMS := float64(time.Since(start).Microseconds()) / 1000.0
@@ -197,6 +201,7 @@ func (s *Server) handleRegionalTenders(w http.ResponseWriter, r *http.Request) {
 		CodigoIBGE:     rawIBGE,
 		IBGECodes:      ibgeList,
 		Niches:         niches,
+		MEEPPOnly:      meEPPOnly,
 		Query:          q,
 		KPIs:           res.KPIs,
 		NicheBreakdown: res.NicheBreakdown,

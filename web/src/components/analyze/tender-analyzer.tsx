@@ -381,6 +381,18 @@ export function TenderAnalyzer() {
                 <Badge variant="action">{tender.nicho_label.split(",")[0]}</Badge>
               ) : null}
               <Badge variant="neutral">{tender.modalidade_nome || "Edital"}</Badge>
+              {tender.has_me_epp_benefit ? (
+                <Badge variant="positive">
+                  <ShieldCheck size={11} strokeWidth={1.5} />
+                  {tender.me_epp_benefit_label || "ME/EPP"}
+                </Badge>
+              ) : null}
+              {tender.has_orcamento_sigiloso ? (
+                <Badge variant="warning">
+                  <Lock size={11} strokeWidth={1.5} />
+                  Orçamento sigiloso
+                </Badge>
+              ) : null}
               <span className="font-mono-num text-[11px] text-text-muted">
                 {formatBRL(tender.valor_total_estimado)}
               </span>
@@ -537,13 +549,35 @@ export function TenderAnalyzer() {
                           <div className="line-clamp-2 text-[12px] text-text-primary">
                             {it.descricao}
                           </div>
-                          {it.codigo_catmat ? (
-                            <Link
-                              href={`/prices/?catmat=${encodeURIComponent(it.codigo_catmat)}&uf=${encodeURIComponent(tender.uf)}`}
-                              className="mt-1 inline-flex items-center gap-1 font-mono-num text-[10px] text-action hover:underline"
-                            >
-                              CATMAT {it.codigo_catmat} · Ver curva <ArrowUpRight size={10} />
-                            </Link>
+                          {it.is_me_epp_exclusivo === 1 ||
+                          it.is_cota_reservada === 1 ||
+                          it.orcamento_sigiloso === 1 ||
+                          it.codigo_catmat ? (
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                              {it.is_me_epp_exclusivo === 1 ? (
+                                <Badge variant="positive" className="px-1.5 py-0 text-[10px]">
+                                  Exclusivo ME/EPP
+                                </Badge>
+                              ) : null}
+                              {it.is_cota_reservada === 1 ? (
+                                <Badge variant="positive" className="px-1.5 py-0 text-[10px]">
+                                  Cota ME/EPP
+                                </Badge>
+                              ) : null}
+                              {it.orcamento_sigiloso === 1 ? (
+                                <Badge variant="warning" className="px-1.5 py-0 text-[10px]">
+                                  Sigiloso
+                                </Badge>
+                              ) : null}
+                              {it.codigo_catmat ? (
+                                <Link
+                                  href={`/prices/?catmat=${encodeURIComponent(it.codigo_catmat)}&uf=${encodeURIComponent(tender.uf)}`}
+                                  className="inline-flex items-center gap-1 font-mono-num text-[10px] text-action hover:underline"
+                                >
+                                  CATMAT {it.codigo_catmat} · Ver curva <ArrowUpRight size={10} />
+                                </Link>
+                              ) : null}
+                            </div>
                           ) : null}
                         </TableCell>
                         <TableCell className="text-right font-mono-num text-[12px] text-text-secondary">

@@ -372,13 +372,16 @@ func TestTenantWorkspaceAndMultiIBGERadarIntegration(t *testing.T) {
 		{"pncp_contratacoes", "../../migrations/clickhouse/001_pncp_contratacoes.sql"},
 		{"pncp_itens_resultados", "../../migrations/clickhouse/002_pncp_itens_resultados.sql"},
 		{"pncp_edital_itens", "../../migrations/clickhouse/005_pncp_edital_itens.sql"},
+		{"", "../../migrations/clickhouse/006_edital_itens_beneficios.sql"},
 	} {
 		raw, err := os.ReadFile(spec.path)
 		if err != nil {
 			t.Fatalf("ler %s: %v", spec.path, err)
 		}
-		if _, err := ch.Exec(ctx, "DROP TABLE IF EXISTS "+spec.table); err != nil {
-			t.Fatalf("drop %s: %v", spec.table, err)
+		if spec.table != "" {
+			if _, err := ch.Exec(ctx, "DROP TABLE IF EXISTS "+spec.table); err != nil {
+				t.Fatalf("drop %s: %v", spec.table, err)
+			}
 		}
 		for _, stmt := range strings.Split(string(raw), ";") {
 			stmt = strings.TrimSpace(stmt)
@@ -713,6 +716,7 @@ func TestDeepSyncEditalItemsAndRankingsIntegration(t *testing.T) {
 		{[]string{"pncp_itens_resultados"}, "../../migrations/clickhouse/002_pncp_itens_resultados.sql"},
 		{[]string{"pncp_contratos", "pca_demandas", "cmed_precos_teto", "cnes_infraestrutura"}, "../../migrations/clickhouse/004_preedital_saude.sql"},
 		{[]string{"pncp_edital_itens"}, "../../migrations/clickhouse/005_pncp_edital_itens.sql"},
+		{nil, "../../migrations/clickhouse/006_edital_itens_beneficios.sql"},
 	} {
 		raw, err := os.ReadFile(spec.path)
 		if err != nil {

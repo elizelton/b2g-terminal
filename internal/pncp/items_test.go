@@ -94,3 +94,73 @@ func TestNormalizeItemResultado_InvalidPriceRejected(t *testing.T) {
 		t.Fatal("esperado erro para valorUnitarioHomologado <= 0")
 	}
 }
+
+func TestClassifyItemBenefit(t *testing.T) {
+	tests := []struct {
+		name         string
+		item         ItemRaw
+		wantLabel    string
+		wantExcl     uint8
+		wantCota     uint8
+	}{
+		{
+			name:      "exclusivo_por_texto",
+			item:      ItemRaw{TipoBeneficioNome: "  Participação exclusiva para ME/EPP  "},
+			wantLabel: "Participação exclusiva para ME/EPP",
+			wantExcl:  1,
+			wantCota:  0,
+		},
+		{
+			name:      "exclusivo_por_tipo_sem_nome",
+			item:      ItemRaw{TipoBeneficio: 1},
+			wantLabel: "Participação exclusiva para ME/EPP",
+			wantExcl:  1,
+			wantCota:  0,
+		},
+		{
+			name:      "exclusivo_por_flag_microempresa",
+			item:      ItemRaw{BeneficioMicroEmpresa: true},
+			wantLabel: "Participação exclusiva para ME/EPP",
+			wantExcl:  1,
+			wantCota:  0,
+		},
+		{
+			name:      "cota_reservada_por_texto",
+			item:      ItemRaw{TipoBeneficioNome: "Cota reservada 25%"},
+			wantLabel: "Cota reservada 25%",
+			wantExcl:  0,
+			wantCota:  1,
+		},
+		{
+			name:      "cota_reservada_por_tipo_sem_nome",
+			item:      ItemRaw{TipoBeneficio: 3},
+			wantLabel: "Cota reservada para ME/EPP",
+			wantExcl:  0,
+			wantCota:  1,
+		},
+		{
+			name:      "exclusivo_precede_cota",
+			item:      ItemRaw{TipoBeneficio: 1, TipoBeneficioNome: "Cota exclusiva ME/EPP"},
+			wantLabel: "Cota exclusiva ME/EPP",
+			wantExcl:  1,
+			wantCota:  0,
+		},
+		{
+			name:      "ampla_concorrencia",
+			item:      ItemRaw{TipoBeneficio: 5, TipoBeneficioNome: "Não se aplica"},
+			wantLabel: "Não se aplica",
+			wantExcl:  0,
+			wantCota:  0,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			label, excl, cota := ClassifyItemBenefit(tc.item)
+			if label != tc.wantLabel || excl != tc.wantExcl || cota != tc.wantCota {
+				t.Fatalf("ClassifyItemBenefit(%+v) = (%q, %d, %d), esperado (%q, %d, %d)",
+					tc.item, label, excl, cota, tc.wantLabel, tc.wantExcl, tc.wantCota)
+			}
+		})
+	}
+}

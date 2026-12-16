@@ -90,6 +90,11 @@ func SyncRegionDeepData(ctx context.Context, client *Client, ch *storage.ClickHo
 			if catCode == "" {
 				catCode = strings.TrimSpace(it.CatalogoCodigoItem)
 			}
+			benefitLabel, isExclusivo, isCota := ClassifyItemBenefit(it)
+			var sigiloso uint8
+			if it.OrcamentoSigiloso {
+				sigiloso = 1
+			}
 			rows = append(rows, storage.EditalItemRow{
 				ItemKey:               fmt.Sprintf("%s#%d", t.NumeroControlePNCP, it.NumeroItem),
 				NumeroControlePNCP:    t.NumeroControlePNCP,
@@ -102,6 +107,10 @@ func SyncRegionDeepData(ctx context.Context, client *Client, ch *storage.ClickHo
 				ValorUnitarioEstimado: it.ValorUnitarioEstimado,
 				ValorTotalEstimado:    valTotal,
 				CriterioJulgamento:    strings.TrimSpace(it.CriterioJulgamentoNome),
+				TipoBeneficioNome:     benefitLabel,
+				IsMEEPPExclusivo:      isExclusivo,
+				IsCotaReservada:       isCota,
+				OrcamentoSigiloso:     sigiloso,
 				UF:                    t.UF,
 				CodigoIBGE:            t.CodigoIBGE,
 				IngestedAt:            nowStr,
