@@ -76,27 +76,7 @@ func (c *ResultadosConsumer) ProcessBatch(ctx context.Context, records []*kgo.Re
 			continue
 		}
 
-		rows = append(rows, storage.ItemResultadoRow{
-			ItemKey:                 item.ItemKey,
-			NumeroControlePNCP:      item.NumeroControlePNCP,
-			OrgaoCNPJ:               item.OrgaoCNPJ,
-			UF:                      item.UF,
-			CodigoIBGE:              item.CodigoIBGE,
-			NumeroItem:              item.NumeroItem,
-			CodigoCATMAT:            item.CodigoCATMAT,
-			Descricao:               item.Descricao,
-			UnidadeMedida:           item.UnidadeMedida,
-			CNPJVencedor:            item.CNPJVencedor,
-			RazaoSocialVencedor:     item.RazaoSocialVencedor,
-			PorteVencedor:           item.PorteVencedor,
-			IsMEEPP:                 item.IsMEEPP,
-			QuantidadeHomologada:    item.QuantidadeHomologada,
-			ValorUnitarioEstimado:   item.ValorUnitarioEstimado,
-			ValorUnitarioHomologado: item.ValorUnitarioHomologado,
-			ValorTotalHomologado:    item.ValorTotalHomologado,
-			DataResultado:           storage.FormatCHTime(item.DataResultado),
-			IngestedAt:              storage.FormatCHTime(item.IngestedAt),
-		})
+		rows = append(rows, toItemResultadoRow(item))
 		stats.Processed++
 	}
 
