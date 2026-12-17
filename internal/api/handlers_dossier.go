@@ -14,6 +14,7 @@ import (
 	"github.com/elizelton/b2g-terminal/internal/contracts"
 	"github.com/elizelton/b2g-terminal/internal/enrichment"
 	"github.com/elizelton/b2g-terminal/internal/fiscal"
+	"github.com/elizelton/b2g-terminal/internal/pncp"
 	"github.com/elizelton/b2g-terminal/internal/storage"
 )
 
@@ -250,6 +251,14 @@ func (s *Server) handleTenderDossier(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if len(hist.TopWinners) == 0 && strings.TrimSpace(tender.OrgaoCNPJ) != "" && s.ch != nil {
+		if inserted := s.syncOrganContratosOnDemand(r.Context(), tender.OrgaoCNPJ); inserted > 0 {
+			if refreshed, qErr := s.ch.QueryOrganHistory(r.Context(), tender.OrgaoCNPJ); qErr == nil {
+				hist = refreshed
+			}
+		}
+	}
+
 	decision := ComputeExplainableVerdict(*tender, items, fiscalScore, hist)
 	var paymentExec *fiscal.PaymentExecutionRate
 	var paymentWG sync.WaitGroup
@@ -291,10 +300,49 @@ func (s *Server) handleTenderDossier(w http.ResponseWriter, r *http.Request) {
 }
 
 const (
-	supplierCacheTTL       = 30 * 24 * time.Hour
-	dossierEnrichTimeout   = 3500 * time.Millisecond
-	maxEnrichedTopWinners  = 3
+	supplierCacheTTL           = 30 * 24 * time.Hour
+	dossierEnrichTimeout       = 3500 * time.Millisecond
+	onDemandContratosTimeout   = 8 * time.Second
+	maxEnrichedTopWinners      = 3
 )
+
+func (s *Server) syncOrganContratosOnDemand(ctx context.Context, orgaoCNPJ string) int {
+	if s.ch == nil || strings.TrimSpace(orgaoCNPJ) == "" {
+		return 0
+	}
+
+	client := s.pncpClient
+	if client == nil {
+		client = pncp.NewClient()
+	}
+
+	syncCtx, cancel := context.WithTimeout(ctx, onDemandContratosTimeout)
+	defer cancel()
+
+	now := time.Now().UTC()
+	dataInicial := now.AddDate(0, 0, -30).Format("20060102")
+	dataFinal := now.Format("20060102")
+
+	page, err := client.FetchContratosByOrgao(syncCtx, orgaoCNPJ, dataInicial, dataFinal, 1, 50)
+	if err != nil || len(page.Data) == 0 {
+		return 0
+	}
+
+	rows := make([]storage.ContratoRow, 0, len(page.Data))
+	for _, raw := range page.Data {
+		if row, ok := pncp.NormalizeContrato(raw, now); ok {
+			rows = append(rows, row)
+		}
+	}
+	if len(rows) == 0 {
+		return 0
+	}
+
+	if err := s.ch.InsertContratosBatch(syncCtx, rows); err != nil {
+		return 0
+	}
+	return len(rows)
+}
 
 func (s *Server) enrichTopWinners(
 	ctx context.Context,

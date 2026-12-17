@@ -42,6 +42,19 @@ type ContratoRaw struct {
 
 // FetchContratos busca uma pagina de contratos publicados no PNCP com rate-limit e retry.
 func (c *Client) FetchContratos(ctx context.Context, dataInicial, dataFinal string, pagina, tamanhoPagina int) (ContratosPageResponse, error) {
+	return c.fetchContratos(ctx, "", dataInicial, dataFinal, pagina, tamanhoPagina)
+}
+
+// FetchContratosByOrgao busca contratos publicados no PNCP filtrados por orgao comprador.
+func (c *Client) FetchContratosByOrgao(ctx context.Context, cnpjOrgao, dataInicial, dataFinal string, pagina, tamanhoPagina int) (ContratosPageResponse, error) {
+	normCNPJ, err := contracts.NormalizeCNPJ(cnpjOrgao)
+	if err != nil {
+		return ContratosPageResponse{}, fmt.Errorf("cnpjOrgao invalido: %w", err)
+	}
+	return c.fetchContratos(ctx, normCNPJ, dataInicial, dataFinal, pagina, tamanhoPagina)
+}
+
+func (c *Client) fetchContratos(ctx context.Context, normCNPJ, dataInicial, dataFinal string, pagina, tamanhoPagina int) (ContratosPageResponse, error) {
 	if pagina <= 0 {
 		pagina = 1
 	}
@@ -58,6 +71,9 @@ func (c *Client) FetchContratos(ctx context.Context, dataInicial, dataFinal stri
 	q.Set("dataFinal", dataFinal)
 	q.Set("pagina", strconv.Itoa(pagina))
 	q.Set("tamanhoPagina", strconv.Itoa(tamanhoPagina))
+	if normCNPJ != "" {
+		q.Set("cnpjOrgao", normCNPJ)
+	}
 	u.RawQuery = q.Encode()
 
 	var out ContratosPageResponse
