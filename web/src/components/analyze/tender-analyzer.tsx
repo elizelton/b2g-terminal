@@ -1306,11 +1306,21 @@ export function TenderAnalyzer() {
           </Card>
 
           <Card className="lg:col-span-5">
-            <CardHeader className="border-b border-border-default pb-3">
+            <CardHeader className="flex-col items-start gap-1.5 border-b border-border-default pb-3">
               <CardTitle className="flex items-center gap-2 text-[14px]">
                 <Users size={15} strokeWidth={1.5} className="text-action" />
                 Quem costuma ganhar neste órgão
               </CardTitle>
+              {hist.winners_scope_label ? (
+                <Badge
+                  variant={
+                    hist.winners_scope === "region_same_niche" ? "action" : "neutral"
+                  }
+                  className="max-w-full whitespace-normal text-left"
+                >
+                  {hist.winners_scope_label}
+                </Badge>
+              ) : null}
             </CardHeader>
             <CardContent className="flex flex-col gap-2.5 pt-4">
               {dossier.shared_partners_alerts && dossier.shared_partners_alerts.length > 0 ? (
@@ -1334,7 +1344,8 @@ export function TenderAnalyzer() {
                 if (topWinners.length === 0) {
                   return (
                     <p className="text-[12px] text-text-secondary">
-                      Ainda não há histórico de vencedores homologados para este órgão na base local.
+                      Ainda não há histórico de vencedores no nicho{" "}
+                      {tender.nicho_label || "deste edital"} para este órgão ou região.
                     </p>
                   );
                 }
