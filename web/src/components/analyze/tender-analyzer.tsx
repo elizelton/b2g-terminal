@@ -246,6 +246,10 @@ function StructuredAuditSummary({
   const hasAtestado = structured.atestado_tecnico_exigido != null;
   const hasPagamento = structured.prazo_pagamento_dias != null;
   const hasGarantia = structured.garantia_meses != null;
+  const hasValidadeProposta = structured.validade_proposta_dias != null;
+  const validadeProduto = structured.validade_produto?.trim() || "";
+  const localEntregaEndereco = structured.local_entrega_endereco?.trim() || "";
+  const pagamentoCondicao = structured.pagamento_condicao?.trim() || "";
   const alertas = (structured.alertas_criticos ?? [])
     .map((item) => item.trim())
     .filter(Boolean);
@@ -254,10 +258,24 @@ function StructuredAuditSummary({
     .filter(Boolean);
 
   const hasChips = Boolean(
-    entrega || frete || hasAmostra || hasAtestado || hasPagamento || hasGarantia,
+    entrega ||
+      frete ||
+      hasAmostra ||
+      hasAtestado ||
+      hasPagamento ||
+      hasGarantia ||
+      hasValidadeProposta ||
+      validadeProduto,
   );
 
-  if (!objeto && !hasChips && alertas.length === 0 && habilitacao.length === 0) {
+  if (
+    !objeto &&
+    !hasChips &&
+    !localEntregaEndereco &&
+    !pagamentoCondicao &&
+    alertas.length === 0 &&
+    habilitacao.length === 0
+  ) {
     return null;
   }
 
@@ -296,6 +314,31 @@ function StructuredAuditSummary({
           ) : null}
           {hasGarantia ? (
             <Badge variant="neutral">Garantia {structured.garantia_meses}m</Badge>
+          ) : null}
+          {hasValidadeProposta ? (
+            <Badge variant="neutral">
+              Validade proposta: {structured.validade_proposta_dias}d
+            </Badge>
+          ) : null}
+          {validadeProduto ? (
+            <Badge variant="neutral">Validade produto: {validadeProduto}</Badge>
+          ) : null}
+        </div>
+      ) : null}
+
+      {localEntregaEndereco || pagamentoCondicao ? (
+        <div className="flex flex-col gap-1 text-[12px] leading-snug text-text-secondary">
+          {localEntregaEndereco ? (
+            <div>
+              <span className="font-medium text-text-primary">Endereço de entrega:</span>{" "}
+              {localEntregaEndereco}
+            </div>
+          ) : null}
+          {pagamentoCondicao ? (
+            <div>
+              <span className="font-medium text-text-primary">Condição de pagamento:</span>{" "}
+              {pagamentoCondicao}
+            </div>
           ) : null}
         </div>
       ) : null}
@@ -338,10 +381,12 @@ function EditalAuditCard({
   numeroControle,
   audit,
   onAuditChange,
+  onItemsPopulated,
 }: {
   numeroControle: string;
   audit: EditalAuditResult | null;
   onAuditChange: (audit: EditalAuditResult | null) => void;
+  onItemsPopulated?: (count: number) => void;
 }) {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -368,6 +413,9 @@ function EditalAuditCard({
       if (seq !== requestSeqRef.current) return;
       onAuditChange(res);
       setExpandedKeys({});
+      if (res.items_populated && res.items_populated > 0) {
+        onItemsPopulated?.(res.items_populated);
+      }
     } catch (err) {
       if (seq !== requestSeqRef.current) return;
       const msg =
@@ -520,6 +568,15 @@ function EditalAuditCard({
               </div>
             ) : null}
 
+            {audit.items_populated && audit.items_populated > 0 ? (
+              <div className="flex items-center gap-2 rounded-md border border-positive/30 bg-positive/10 px-3 py-2 text-[12px] text-positive">
+                <CheckCircle2 size={15} strokeWidth={1.5} className="shrink-0" />
+                <span className="leading-relaxed">
+                  {audit.items_populated} itens extraídos do PDF e adicionados à lista da licitação abaixo.
+                </span>
+              </div>
+            ) : null}
+
             {audit.structured ? (
               <StructuredAuditSummary structured={audit.structured} />
             ) : null}
@@ -530,6 +587,12 @@ function EditalAuditCard({
                   RISK_BADGE_META[finding.risk_level] ?? RISK_BADGE_META.unknown;
                 const expanded = Boolean(expandedKeys[finding.key]);
                 const hasSnippet = Boolean(finding.snippet && finding.snippet.trim());
+                const clauseText = finding.clause?.trim() || "";
+                const pageClauseLabel = finding.page
+                  ? clauseText
+                    ? `p. ${finding.page} · ${clauseText}`
+                    : `p. ${finding.page}`
+                  : clauseText;
 
                 return (
                   <div
@@ -542,9 +605,13 @@ function EditalAuditCard({
                           {finding.label}
                         </span>
                         <div className="flex shrink-0 items-center gap-1">
-                          {finding.page ? (
-                            <Badge variant="neutral" className="font-mono-num">
-                              p. {finding.page}
+                          {pageClauseLabel ? (
+                            <Badge
+                              variant="neutral"
+                              className="max-w-[160px] truncate font-mono-num"
+                              title={pageClauseLabel}
+                            >
+                              {pageClauseLabel}
                             </Badge>
                           ) : null}
                           <Badge variant={statusMeta.variant}>{statusMeta.label}</Badge>
@@ -994,6 +1061,9 @@ export function TenderAnalyzer() {
             numeroControle={tender.numero_controle_pncp}
             audit={editalAudit}
             onAuditChange={setEditalAudit}
+            onItemsPopulated={() => {
+              void queryClient.invalidateQueries({ queryKey: ["tender-dossier", tenderId] });
+            }}
           />
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">

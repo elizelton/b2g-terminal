@@ -355,38 +355,228 @@ func TestDownloadAndAuditEditalWithLLM_SuccessAndGracefulFallback(t *testing.T) 
 func TestSelectRelevantPagesForLLM_ScoringOrderAndLimits(t *testing.T) {
 	pages := []string{
 		"PREGAO ELETRONICO 99/2026 - Cabecalho do Edital e Objeto.",                          // P1 (sempre incluida)
-		"Disposicoes gerais sobre sessao publica e lances.",                                  // P2 (irrelevante)
-		"Dos recursos administrativos e impugnacoes.",                                        // P3 (irrelevante)
-		"ANEXO I - TERMO DE REFERENCIA: Prazo de entrega e Local de entrega no Almoxarifado.", // P4 (muito relevante)
-		"Clausulas padrao de penalidades administrativas.",                                   // P5 (irrelevante)
-		"DA HABILITACAO E QUALIFICACAO TECNICA: Exige Atestado e Amostra.",                   // P6 (muito relevante)
-		"Do Pagamento e da Garantia contratual dos produtos.",                                // P7 (relevante)
+		"Disposicoes gerais sobre sessao publica e lances.",                                  // P2 (boilerplate)
+		"Dos recursos administrativos e impugnacoes.",                                        // P3 (boilerplate)
+		"Clausulas padrao de infracoes e sancoes administrativas.",                           // P4 (boilerplate)
+		"ANEXO I - TERMO DE REFERENCIA: Prazo de entrega e Local de entrega no Almoxarifado.", // P5 (inicio TR)
+		"DA HABILITACAO E QUALIFICACAO TECNICA: Exige Atestado e Amostra.",                   // P6 (TR cont + habilitacao)
+		"Do Pagamento e da Garantia contratual dos produtos.",                                // P7 (TR cont)
 	}
 
 	out := SelectRelevantPagesForLLM(pages, 4, 28000)
 	if !strings.Contains(out, "=== PAGINA 1 ===") {
 		t.Fatalf("pagina 1 deve sempre ser incluida")
 	}
-	if !strings.Contains(out, "=== PAGINA 4 ===") || !strings.Contains(out, "=== PAGINA 6 ===") || !strings.Contains(out, "=== PAGINA 7 ===") {
+	if !strings.Contains(out, "=== PAGINA 5 ===") || !strings.Contains(out, "=== PAGINA 6 ===") || !strings.Contains(out, "=== PAGINA 7 ===") {
 		t.Fatalf("paginas de TR/habilitacao/pagamento deveriam ser priorizadas:\n%s", out)
 	}
-	if strings.Contains(out, "=== PAGINA 2 ===") || strings.Contains(out, "=== PAGINA 3 ===") {
-		t.Fatalf("paginas irrelevantes nao deveriam entrar quando maxPages=4:\n%s", out)
+	if strings.Contains(out, "=== PAGINA 2 ===") || strings.Contains(out, "=== PAGINA 3 ===") || strings.Contains(out, "=== PAGINA 4 ===") {
+		t.Fatalf("paginas de boilerplate nao deveriam entrar quando maxPages=4:\n%s", out)
 	}
 
 	// Verifica ordenacao crescente pelo numero original da pagina
 	idx1 := strings.Index(out, "=== PAGINA 1 ===")
-	idx4 := strings.Index(out, "=== PAGINA 4 ===")
+	idx5 := strings.Index(out, "=== PAGINA 5 ===")
 	idx6 := strings.Index(out, "=== PAGINA 6 ===")
 	idx7 := strings.Index(out, "=== PAGINA 7 ===")
-	if !(idx1 < idx4 && idx4 < idx6 && idx6 < idx7) {
-		t.Fatalf("paginas fora de ordem original: idx1=%d idx4=%d idx6=%d idx7=%d", idx1, idx4, idx6, idx7)
+	if !(idx1 < idx5 && idx5 < idx6 && idx6 < idx7) {
+		t.Fatalf("paginas fora de ordem original: idx1=%d idx5=%d idx6=%d idx7=%d", idx1, idx5, idx6, idx7)
 	}
 
 	// Verifica respeito ao limite maxChars
 	limited := SelectRelevantPagesForLLM(pages, 10, 120)
 	if len(limited) > 120 {
 		t.Fatalf("esperado len <= 120, obtido %d: %q", len(limited), limited)
+	}
+}
+
+func TestSelectRelevantPagesForLLM_WindowPriorityOverBoilerplateAndOverlap(t *testing.T) {
+	pages := []string{
+		"PREGAO ELETRONICO 10/2026 - EDITAL DE LICITACAO. Objeto detalhado no Termo de Referencia.", // P1: capa/preambulo
+		"SUMARIO\nANEXO I - TERMO DE REFERENCIA ........ 10\nMINUTA DO CONTRATO ........ 18",        // P2: sumario (deve ser ignorado como inicio de secao)
+		"INFRACOES E SANCOES ADMINISTRATIVAS: Multas e penalidades padrao.",                         // P3: boilerplate
+		"DAS DISPOSICOES GERAIS E IMPUGNACAO AO EDITAL.",                                            // P4: boilerplate
+		"DOS RECURSOS ADMINISTRATIVOS: Prazo de 3 dias uteis.",                                      // P5: boilerplate
+		"SANCOES ADMINISTRATIVAS: Advertencia e impedimento.",                                       // P6: boilerplate
+		"DA HABILITACAO E QUALIFICACAO TECNICA: Exige atestado tecnico.",                            // P7: janela habilitacao (1/2)
+		"DOCUMENTOS DE HABILITACAO FISCAL E TRABALHISTA.",                                           // P8: janela habilitacao (2/2)
+		"ANEXO II - MODELO DE DECLARACOES DIVERSAS.",                                                // P9: nao deve casar com 'anexo i'
+		"ANEXO I - TERMO DE REFERENCIA: Especificacoes e condicoes.",                                // P10: janela TR (1/7)
+		"TR 2. PRAZO DE ENTREGA: 10 dias uteis.",                                                    // P11: janela TR (2/7)
+		"TR 3. LOCAL DE ENTREGA: Rua das Flores, 100.",                                              // P12: janela TR (3/7)
+		"TR 4. RELACAO DE ITENS E QUANTIDADES.",                                                     // P13: janela TR (4/7)
+		"TR 5. AMOSTRAS: Nao exigidas.",                                                             // P14: janela TR (5/7)
+		"TR 6. GARANTIA E VALIDADE DOS PRODUTOS.",                                                   // P15: janela TR (6/7)
+		"TR 7. OBRIGACOES DA CONTRATADA.",                                                           // P16: janela TR (7/7)
+		"ANEXO III - MODELO DE PROPOSTA COMERCIAL.",                                                 // P17: nao selecionada (sera overlap de P16)
+		"MINUTA DO CONTRATO: Clausula Primeira - Do Objeto.",                                        // P18: janela Minuta (1/4)
+		"Clausula Segunda - Da Vigencia e Precos.",                                                  // P19: janela Minuta (2/4)
+		"Clausula Terceira - Do Pagamento em 30 dias.",                                              // P20: janela Minuta (3/4)
+		"Clausula Quarta - Da Rescisao.",                                                            // P21: janela Minuta (4/4)
+		"DISPOSICOES FINAIS E FORO.",                                                                // P22: fora das janelas (sera overlap de P21)
+		"CONTEUDO EXTRA COM PRAZO ENTREGA, FRETE CIF E ENDERECO DE ENTREGA NO ALMOXARIFADO.",        // P23: score alto (puxa P24 por overlap adjacente)
+		"CONTINUACAO DO ENDERECO: CEP 80000-000, horario 08h as 17h.",                               // P24: adjacente de P23
+		"TEXTO LONGO DE ENCERRAMENTO: " + strings.Repeat("Z", 650),                                  // P25: overlap de continuacao truncado a 500 chars
+	}
+
+	// maxPages=16:
+	// P1 (1) + P10..P16 (7) + P18..P21 (4) + P7..P8 (2) + P23..P24 (2) = 16 paginas.
+	out := SelectRelevantPagesForLLM(pages, 16, 48000)
+
+	// Deve incluir Anexo I (P10..P16), Minuta (P18..P21), Habilitacao (P7..P8) e P23+P24 (overlap adjacente)
+	for _, wantPage := range []string{
+		"=== PAGINA 1 ===",
+		"=== PAGINA 7 ===",
+		"=== PAGINA 8 ===",
+		"=== PAGINA 10 ===",
+		"=== PAGINA 16 ===",
+		"=== PAGINA 18 ===",
+		"=== PAGINA 21 ===",
+		"=== PAGINA 23 ===",
+		"=== PAGINA 24 ===",
+	} {
+		if !strings.Contains(out, wantPage) {
+			t.Fatalf("esperado %s na selecao:\n%s", wantPage, out)
+		}
+	}
+
+	// Boilerplate de sancoes/recursos/sumario deve ficar de fora
+	for _, unwanted := range []string{
+		"=== PAGINA 2 ===",
+		"=== PAGINA 3 ===",
+		"=== PAGINA 4 ===",
+		"=== PAGINA 5 ===",
+		"=== PAGINA 6 ===",
+		"=== PAGINA 9 ===",
+	} {
+		if strings.Contains(out, unwanted) {
+			t.Fatalf("nao deveria incluir boilerplate/sumario %s quando ha secoes operacionais:\n%s", unwanted, out)
+		}
+	}
+
+	// P16 incluida e P17 nao -> deve incluir continuacao overlap de P17
+	if !strings.Contains(out, "[CONTINUACAO PAGINA 17 (overlap)]") {
+		t.Fatalf("esperado overlap de continuacao para pagina 17:\n%s", out)
+	}
+	// P24 incluida e P25 nao -> deve incluir continuacao overlap de P25 truncada em <= 500 runes
+	ovMarker := "[CONTINUACAO PAGINA 25 (overlap)]\n"
+	ovIdx := strings.Index(out, ovMarker)
+	if ovIdx < 0 {
+		t.Fatalf("esperado overlap de continuacao para pagina 25:\n%s", out)
+	}
+	ovBody := strings.TrimSpace(out[ovIdx+len(ovMarker):])
+	if len([]rune(ovBody)) > 500 {
+		t.Fatalf("overlap de continuacao deveria ter no maximo 500 caracteres, obtido %d", len([]rune(ovBody)))
+	}
+}
+
+func TestEnrichAuditWithLLM_ExtendedFieldsAndItemsSanitization(t *testing.T) {
+	manyItems := make([]map[string]any, 0, 55)
+	manyItems = append(manyItems, map[string]any{
+		"numero_item":    0,
+		"descricao":      "   ", // vazia -> deve ser descartada
+		"unidade_medida": "UN",
+		"quantidade":     10,
+	})
+	for i := 1; i <= 54; i++ {
+		num := i
+		if i == 1 {
+			num = 0 // <= 0 -> deve receber numero sequencial (1)
+		}
+		manyItems = append(manyItems, map[string]any{
+			"numero_item":    num,
+			"descricao":      "Item " + string(rune('A'+(i%26))),
+			"unidade_medida": "CX",
+			"quantidade":     4,
+			"valor_unitario": 12.5,
+			"valor_total":    0, // deve calcular 4 * 12.5 = 50
+		})
+	}
+
+	longClause := strings.Repeat("C", 95)
+	validadeProp := 60
+
+	llmSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		payload := map[string]any{
+			"structured": map[string]any{
+				"objeto_resumido":          "Aquisicao de materiais medicos",
+				"local_entrega_endereco":   "  Av. Brasil, 500, Centro, Curitiba/PR, CEP 80000-000, 08h-17h  ",
+				"pagamento_condicao":       "  Ordem bancaria apos atesto da NF com retencao de ISS  ",
+				"validade_produto":         "  Minimo 18 meses a partir da entrega  ",
+				"validade_proposta_dias":   validadeProp,
+				"extracted_items":          manyItems,
+			},
+			"findings": map[string]any{
+				"prazo_entrega": map[string]any{
+					"found":      true,
+					"page":       2,
+					"clause":     longClause,
+					"highlight":  "10 dias uteis apos Nota de Empenho",
+					"snippet":    "Entrega em 10 dias uteis.",
+					"risk_level": "ok",
+				},
+				"local_entrega": map[string]any{
+					"found":      true,
+					"page":       2,
+					"clause":     "Anexo I - 5.2",
+					"highlight":  "Av. Brasil, 500 - CIF",
+					"snippet":    "Entrega no almoxarifado.",
+					"risk_level": "ok",
+				},
+			},
+		}
+		raw, _ := json.Marshal(payload)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{
+				{"message": map[string]any{"content": string(raw)}},
+			},
+		})
+	}))
+	defer llmSrv.Close()
+
+	pages := []string{
+		"PREGAO ELETRONICO 20/2026.",
+		"ANEXO I - TERMO DE REFERENCIA: Entrega em 10 dias uteis na Av. Brasil, 500.",
+	}
+	base := AuditEditalPages(pages)
+	cfg := &LLMConfig{BaseURL: llmSrv.URL, APIKey: "sk-test", Model: "deepseek/deepseek-chat"}
+
+	if err := EnrichAuditWithLLM(context.Background(), cfg, &base, pages); err != nil {
+		t.Fatalf("EnrichAuditWithLLM erro: %v", err)
+	}
+
+	if len([]rune(base.Findings[0].Clause)) != 80 {
+		t.Fatalf("clause deveria ser truncada em 80 chars, obtido %d (%q)", len([]rune(base.Findings[0].Clause)), base.Findings[0].Clause)
+	}
+	if base.Findings[1].Clause != "Anexo I - 5.2" {
+		t.Fatalf("clause inesperada em local_entrega: %q", base.Findings[1].Clause)
+	}
+
+	if base.Structured == nil {
+		t.Fatalf("structured nao deveria ser nil")
+	}
+	if base.Structured.LocalEntregaEndereco != "Av. Brasil, 500, Centro, Curitiba/PR, CEP 80000-000, 08h-17h" {
+		t.Errorf("local_entrega_endereco inesperado: %q", base.Structured.LocalEntregaEndereco)
+	}
+	if base.Structured.PagamentoCondicao != "Ordem bancaria apos atesto da NF com retencao de ISS" {
+		t.Errorf("pagamento_condicao inesperado: %q", base.Structured.PagamentoCondicao)
+	}
+	if base.Structured.ValidadeProduto != "Minimo 18 meses a partir da entrega" {
+		t.Errorf("validade_produto inesperado: %q", base.Structured.ValidadeProduto)
+	}
+	if base.Structured.ValidadePropostaDias == nil || *base.Structured.ValidadePropostaDias != 60 {
+		t.Errorf("validade_proposta_dias inesperado: %+v", base.Structured.ValidadePropostaDias)
+	}
+
+	if len(base.Structured.ExtractedItems) != 50 {
+		t.Fatalf("esperado limite maximo de 50 itens apos descarte do vazio, obtido %d", len(base.Structured.ExtractedItems))
+	}
+	first := base.Structured.ExtractedItems[0]
+	if first.NumeroItem != 1 {
+		t.Errorf("esperado NumeroItem sequencial = 1 quando veio 0, obtido %d", first.NumeroItem)
+	}
+	if first.ValorTotal != 50 {
+		t.Errorf("esperado ValorTotal calculado = 50, obtido %v", first.ValorTotal)
 	}
 }
 
