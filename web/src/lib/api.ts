@@ -294,6 +294,19 @@ export interface PaymentExecutionRate {
   status_label: string; // "Pagamento em dia" | "Atenção ao fluxo" | "Risco de retenção"
 }
 
+export interface ItemPriceReference {
+  numero_item: number;
+  match_source: "catmat" | "text_similarity";
+  sample_count: number;
+  min_price: number;
+  p25: number;
+  median: number;
+  p75: number;
+  max_price: number;
+  delta_vs_estimated_pct: number;
+  matched_terms?: string[];
+}
+
 export interface TenderDossierResponse {
   tender: RegionalTenderRow;
   items: EditalItemRow[];
@@ -302,6 +315,7 @@ export interface TenderDossierResponse {
   organ_history: OrganHistoryStats;
   enriched_winners?: EnrichedCompetitor[];
   shared_partners_alerts?: SharedPartnerAlert[];
+  price_references?: ItemPriceReference[];
   decision: DecisionVerdict;
   query_ms: number;
 }

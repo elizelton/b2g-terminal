@@ -48,6 +48,8 @@ func normalizeRoute(path string) string {
 		return "/api/v1/region/tenders"
 	case strings.HasPrefix(path, "/api/v1/prices/curve"):
 		return "/api/v1/prices/curve"
+	case strings.HasPrefix(path, "/api/v1/prices/search"):
+		return "/api/v1/prices/search"
 	case strings.HasPrefix(path, "/api/v1/competitors/"):
 		return "/api/v1/competitors/:cnpj"
 	case strings.HasPrefix(path, "/api/v1/organs/"):

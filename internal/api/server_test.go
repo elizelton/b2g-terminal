@@ -832,3 +832,135 @@ func TestHandleRegionalTenders_IncludeInexigibilidadeParam(t *testing.T) {
 		t.Fatalf("esperado include_inexigibilidade=true para =1")
 	}
 }
+
+func TestHandlePriceSearchByText(t *testing.T) {
+	chSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		q := string(body)
+		if strings.Contains(q, "FROM pncp_itens_resultados FINAL") {
+			if strings.Contains(q, "uf = 'SC'") {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			_, _ = w.Write([]byte(
+				`{"codigo_catmat":"","descricao":"Bandeira oficial poliester dupla face","unidade_medida":"UN","valor_unitario_homologado":120.0,"uf":"PR"}` + "\n" +
+					`{"codigo_catmat":"","descricao":"Bandeira oficial do municipio poliester","unidade_medida":"UN","valor_unitario_homologado":140.0,"uf":"PR"}` + "\n",
+			))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer chSrv.Close()
+
+	authSvc, err := auth.NewService(auth.Config{
+		Secret: "unit-test-secret-key-at-least-32b!",
+		TTL:    time.Hour,
+	})
+	if err != nil {
+		t.Fatalf("auth.NewService: %v", err)
+	}
+	ch := storage.NewClickHouseStore(chSrv.URL, "b2g", "b2g", "pass")
+	srv := NewServer(ch, nil, WithAuth(authSvc))
+
+	// Sem token -> 401
+	unauthReq := httptest.NewRequest(http.MethodGet, "/api/v1/prices/search?q=bandeira+poliester", nil)
+	unauthRec := httptest.NewRecorder()
+	srv.ServeHTTP(unauthRec, unauthReq)
+	if unauthRec.Code != http.StatusUnauthorized {
+		t.Fatalf("esperado 401 sem token, obtido %d", unauthRec.Code)
+	}
+
+	viewerTok, _ := authSvc.IssueToken(auth.Principal{
+		UserID: "u-v", TenantID: "t-1", Email: "v@b2g.io", Name: "Viewer", Role: auth.RoleViewer,
+	})
+
+	// Query curta/ausente -> 400
+	for _, target := range []string{"/api/v1/prices/search", "/api/v1/prices/search?q=ab"} {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		req.AddCookie(&http.Cookie{Name: auth.DefaultCookieName, Value: viewerTok})
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("esperado 400 para %s, obtido %d: %s", target, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Match encontrado -> 200 com found=true
+	reqOK := httptest.NewRequest(http.MethodGet, "/api/v1/prices/search?q=Bandeira+oficial+municipal+poliester&uf=pr", nil)
+	reqOK.AddCookie(&http.Cookie{Name: auth.DefaultCookieName, Value: viewerTok})
+	recOK := httptest.NewRecorder()
+	srv.ServeHTTP(recOK, reqOK)
+	if recOK.Code != http.StatusOK {
+		t.Fatalf("esperado 200, obtido %d: %s", recOK.Code, recOK.Body.String())
+	}
+	var outOK PriceSearchResponse
+	if err := json.Unmarshal(recOK.Body.Bytes(), &outOK); err != nil {
+		t.Fatalf("decode PriceSearchResponse: %v", err)
+	}
+	if !outOK.Found || outOK.UF != "PR" || outOK.Reference == nil {
+		t.Fatalf("resposta inesperada: %+v", outOK)
+	}
+	if outOK.Reference.MatchSource != "text_similarity" || outOK.Reference.SampleCount != 2 || outOK.Reference.Median != 130.0 {
+		t.Fatalf("referencia inesperada: %+v", outOK.Reference)
+	}
+
+	// Sem amostras -> 200 com found=false e reference=null
+	reqMiss := httptest.NewRequest(http.MethodGet, "/api/v1/prices/search?q=Bandeira+oficial+poliester&uf=SC", nil)
+	reqMiss.AddCookie(&http.Cookie{Name: auth.DefaultCookieName, Value: viewerTok})
+	recMiss := httptest.NewRecorder()
+	srv.ServeHTTP(recMiss, reqMiss)
+	if recMiss.Code != http.StatusOK {
+		t.Fatalf("esperado 200 sem amostras, obtido %d", recMiss.Code)
+	}
+	var outMiss PriceSearchResponse
+	if err := json.Unmarshal(recMiss.Body.Bytes(), &outMiss); err != nil {
+		t.Fatalf("decode outMiss: %v", err)
+	}
+	if outMiss.Found || outMiss.Reference != nil || outMiss.UF != "SC" {
+		t.Fatalf("esperado found=false e reference=nil, obtido %+v", outMiss)
+	}
+}
+
+func TestHandleTenderDossier_IncludesPriceReferences(t *testing.T) {
+	chSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		q := string(body)
+		switch {
+		case strings.Contains(q, "FROM pncp_contratacoes FINAL") && strings.Contains(q, "numero_controle_pncp ="):
+			_, _ = w.Write([]byte(`{"numero_controle_pncp":"nc-ref-1","orgao_cnpj":"12345678000190","orgao_razao_social":"Prefeitura Teste","uf":"PR","codigo_ibge":"","municipio_nome":"Curitiba","modalidade_nome":"Pregao","situacao_nome":"Divulgada","objeto_compra":"Aquisicao de bandeiras","valor_total_estimado":1500,"valor_total_homologado":0,"data_publicacao":"2026-12-10"}` + "\n"))
+		case strings.Contains(q, "FROM pncp_edital_itens FINAL"):
+			_, _ = w.Write([]byte(`{"item_key":"nc-ref-1#1","numero_controle_pncp":"nc-ref-1","numero_item":1,"descricao":"Bandeira oficial municipal poliester","material_ou_servico":"M","codigo_catmat":"","unidade_medida":"UN","quantidade":10,"valor_unitario_estimado":150.0,"valor_total_estimado":1500.0,"uf":"PR"}` + "\n"))
+		case strings.Contains(q, "SELECT\n\t\t\tcodigo_catmat,\n\t\t\tdescricao"):
+			_, _ = w.Write([]byte(`{"codigo_catmat":"","descricao":"Bandeira oficial do Estado em poliester","unidade_medida":"UN","valor_unitario_homologado":120.0,"uf":"PR"}` + "\n"))
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer chSrv.Close()
+
+	pncpStub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[]}`))
+	}))
+	defer pncpStub.Close()
+
+	ch := storage.NewClickHouseStore(chSrv.URL, "b2g", "b2g", "pass")
+	srv := NewServer(ch, nil, WithPNCPClient(pncp.NewClient(pncp.WithBaseURL(pncpStub.URL), pncp.WithRateLimit(50, 50))))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/tenders/dossier?numero_controle=nc-ref-1", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("esperado 200 em dossier, obtido %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp TenderDossierResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode dossier: %v", err)
+	}
+	if len(resp.PriceReferences) != 1 {
+		t.Fatalf("esperado 1 price_reference no dossie, obtido %+v", resp.PriceReferences)
+	}
+	ref := resp.PriceReferences[0]
+	if ref.NumeroItem != 1 || ref.MatchSource != "text_similarity" || ref.Median != 120.0 || ref.DeltaVsEstimatedPct != 20.0 {
+		t.Fatalf("price_reference inesperado no dossie: %+v", ref)
+	}
+}

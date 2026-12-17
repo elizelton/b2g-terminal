@@ -62,13 +62,14 @@ type SharedPartnerAlert struct {
 type TenderDossierResponse struct {
 	Tender               storage.RegionalTenderRow    `json:"tender"`
 	Items                []storage.EditalItemRow      `json:"items"`
+	PriceReferences      []storage.ItemPriceReference `json:"price_references,omitempty"`
 	FiscalScore          *storage.FiscalScoreRow      `json:"fiscal_score,omitempty"`
 	PaymentExecution     *fiscal.PaymentExecutionRate `json:"payment_execution,omitempty"`
 	OrganHistory         storage.OrganHistoryStats    `json:"organ_history"`
-	EnrichedWinners      []EnrichedCompetitor      `json:"enriched_winners"`
-	SharedPartnersAlerts []SharedPartnerAlert      `json:"shared_partners_alerts,omitempty"`
-	Decision             DecisionVerdict           `json:"decision"`
-	QueryMS              float64                   `json:"query_ms"`
+	EnrichedWinners      []EnrichedCompetitor         `json:"enriched_winners"`
+	SharedPartnersAlerts []SharedPartnerAlert         `json:"shared_partners_alerts,omitempty"`
+	Decision             DecisionVerdict              `json:"decision"`
+	QueryMS              float64                      `json:"query_ms"`
 }
 
 // ComputeExplainableVerdict calcula o score Go/No-Go e os motivos objetivos sem heuristicas opacas.
@@ -239,6 +240,11 @@ func (s *Server) handleTenderDossier(w http.ResponseWriter, r *http.Request) {
 	}
 	storage.ApplyTenderBenefit(tender, storage.SummarizeEditalItemsBenefits(items))
 
+	var priceRefs []storage.ItemPriceReference
+	if len(items) > 0 {
+		priceRefs, _ = s.ch.QueryItemPriceReferences(r.Context(), tender.UF, items)
+	}
+
 	var fiscalScore *storage.FiscalScoreRow
 	if strings.TrimSpace(tender.CodigoIBGE) != "" {
 		if f, err := s.ch.QueryFiscalScoreByIBGE(r.Context(), tender.CodigoIBGE); err == nil {
@@ -299,6 +305,7 @@ func (s *Server) handleTenderDossier(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, TenderDossierResponse{
 		Tender:               *tender,
 		Items:                items,
+		PriceReferences:      priceRefs,
 		FiscalScore:          fiscalScore,
 		PaymentExecution:     paymentExec,
 		OrganHistory:         hist,
