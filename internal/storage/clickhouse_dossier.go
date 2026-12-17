@@ -62,19 +62,110 @@ func isExcludedPublicMonopoly(razaoSocial string) bool {
 	return false
 }
 
+// WinnerFilterCriteria define os criterios de aderencia para filtragem e ranking de vencedores historicos.
+type WinnerFilterCriteria struct {
+	Nicho          string
+	TenderObject   string
+	EstimatedValue float64
+	Limit          int // default 8 (para permitir rerank por CNAE antes de cortar Top 3)
+}
+
+var procurementStopwords = map[string]struct{}{
+	"para": {}, "pela": {}, "pelo": {}, "pelas": {}, "pelos": {}, "sobre": {}, "entre": {},
+	"como": {}, "mais": {}, "menos": {}, "outro": {}, "outra": {}, "outros": {}, "outras": {},
+	"todos": {}, "todas": {}, "este": {}, "esta": {}, "esse": {}, "essa": {},
+	"contratacao": {}, "aquisicao": {}, "fornecimento": {}, "prestacao": {},
+	"empresa": {}, "empresas": {}, "servicos": {}, "servico": {},
+	"material": {}, "materiais": {}, "itens": {}, "item": {}, "lote": {}, "lotes": {},
+	"processo": {}, "prefeitura": {}, "municipio": {}, "municipal": {}, "municipais": {},
+	"camara": {}, "publico": {}, "publica": {}, "publicos": {}, "publicas": {},
+	"conforme": {}, "termo": {}, "referencia": {}, "edital": {}, "anexo": {}, "anexos": {},
+	"valor": {}, "valores": {}, "geral": {}, "gerais": {}, "objeto": {},
+	"futura": {}, "eventual": {}, "destinado": {}, "destinada": {}, "atender": {}, "necessidades": {},
+	"secretaria": {}, "unidade": {}, "unidades": {}, "especificacoes": {}, "condicoes": {},
+}
+
+func extractSignificantTokens(text string) []string {
+	norm := taxonomy.NormalizeText(text)
+	if norm == "" {
+		return nil
+	}
+	fields := strings.Fields(norm)
+	out := make([]string, 0, len(fields))
+	seen := make(map[string]struct{}, len(fields))
+	for _, tok := range fields {
+		if len(tok) < 4 {
+			continue
+		}
+		if _, isStop := procurementStopwords[tok]; isStop {
+			continue
+		}
+		if _, dup := seen[tok]; dup {
+			continue
+		}
+		seen[tok] = struct{}{}
+		out = append(out, tok)
+	}
+	return out
+}
+
+func tokensMatch(a, b string) bool {
+	if a == b {
+		return true
+	}
+	if a == b+"s" || b == a+"s" {
+		return true
+	}
+	if len(a) >= 5 && len(b) >= 5 && a[:5] == b[:5] {
+		return true
+	}
+	return false
+}
+
+func tokenOverlapCount(tenderTokens, rowTokens []string) int {
+	if len(tenderTokens) == 0 || len(rowTokens) == 0 {
+		return 0
+	}
+	count := 0
+	for _, tt := range tenderTokens {
+		for _, rt := range rowTokens {
+			if tokensMatch(tt, rt) {
+				count++
+				break
+			}
+		}
+	}
+	return count
+}
+
 // AggregateTopWinnersByNiche filtra e agrega evidencias de vencedores por CNPJ para o nicho alvo.
 func AggregateTopWinnersByNiche(rows []WinnerEvidenceRow, targetNicho string, limit int) []CompetitorSummary {
 	if limit <= 0 {
 		limit = 3
 	}
-	target := strings.ToLower(strings.TrimSpace(targetNicho))
+	return AggregateTopWinners(rows, WinnerFilterCriteria{
+		Nicho: targetNicho,
+		Limit: limit,
+	})
+}
+
+// AggregateTopWinners filtra evidencias por nicho, faixa de ticket e similaridade lexical, ordenando por aderencia e frequencia.
+func AggregateTopWinners(rows []WinnerEvidenceRow, criteria WinnerFilterCriteria) []CompetitorSummary {
+	limit := criteria.Limit
+	if limit <= 0 {
+		limit = 8
+	}
+	target := strings.ToLower(strings.TrimSpace(criteria.Nicho))
+	tenderTokens := extractSignificantTokens(criteria.TenderObject)
 
 	type aggEntry struct {
 		cnpj        string
 		razaoSocial string
 		isMEEPP     uint8
 		itensGanhos uint64
+		valuedCount uint64
 		valorTotal  float64
+		bestOverlap int
 		ufs         map[string]struct{}
 	}
 
@@ -93,6 +184,31 @@ func AggregateTopWinnersByNiche(rows []WinnerEvidenceRow, targetNicho string, li
 			}
 		}
 
+		validVal := !math.IsNaN(row.Valor) && !math.IsInf(row.Valor, 0)
+		if criteria.EstimatedValue > 0 && validVal {
+			if criteria.EstimatedValue <= 80000 {
+				maxTicket := math.Max(criteria.EstimatedValue*6.0, 80000.0)
+				if row.Valor > maxTicket {
+					continue
+				}
+			} else {
+				minTicket := criteria.EstimatedValue * 0.15
+				maxTicket := criteria.EstimatedValue * 5.0
+				if row.Valor > 0 && (row.Valor < minTicket || row.Valor > maxTicket) {
+					continue
+				}
+			}
+		}
+
+		overlap := 0
+		if len(tenderTokens) > 0 {
+			rowTokens := extractSignificantTokens(row.Texto)
+			overlap = tokenOverlapCount(tenderTokens, rowTokens)
+			if len(tenderTokens) >= 2 && overlap < 1 {
+				continue
+			}
+		}
+
 		entry, ok := byCNPJ[cnpj]
 		if !ok {
 			entry = &aggEntry{
@@ -107,39 +223,74 @@ func AggregateTopWinnersByNiche(rows []WinnerEvidenceRow, targetNicho string, li
 		if row.IsMEEPP > entry.isMEEPP {
 			entry.isMEEPP = row.IsMEEPP
 		}
+		if overlap > entry.bestOverlap {
+			entry.bestOverlap = overlap
+		}
 		entry.itensGanhos++
-		if !math.IsNaN(row.Valor) && !math.IsInf(row.Valor, 0) {
+		if validVal {
 			entry.valorTotal += row.Valor
+			if row.Valor > 0 {
+				entry.valuedCount++
+			}
 		}
 		if uf := strings.ToUpper(strings.TrimSpace(row.UF)); uf != "" {
 			entry.ufs[uf] = struct{}{}
 		}
 	}
 
-	out := make([]CompetitorSummary, 0, len(byCNPJ))
+	type rankedWinner struct {
+		summary     CompetitorSummary
+		bestOverlap int
+		ticketDiff  float64
+	}
+
+	ranked := make([]rankedWinner, 0, len(byCNPJ))
 	for _, entry := range byCNPJ {
-		out = append(out, CompetitorSummary{
-			CNPJVencedor: entry.cnpj,
-			RazaoSocial:  entry.razaoSocial,
-			IsMEEPP:      entry.isMEEPP,
-			ItensGanhos:  entry.itensGanhos,
-			ValorTotal:   math.Round(entry.valorTotal*100) / 100,
-			UFsAtuacao:   uint64(len(entry.ufs)),
+		ticketDiff := 0.0
+		if criteria.EstimatedValue > 0 {
+			if entry.valuedCount > 0 {
+				avgTicket := entry.valorTotal / float64(entry.valuedCount)
+				ticketDiff = math.Abs(avgTicket-criteria.EstimatedValue) / criteria.EstimatedValue
+			} else {
+				ticketDiff = math.MaxFloat64
+			}
+		}
+		ranked = append(ranked, rankedWinner{
+			summary: CompetitorSummary{
+				CNPJVencedor: entry.cnpj,
+				RazaoSocial:  entry.razaoSocial,
+				IsMEEPP:      entry.isMEEPP,
+				ItensGanhos:  entry.itensGanhos,
+				ValorTotal:   math.Round(entry.valorTotal*100) / 100,
+				UFsAtuacao:   uint64(len(entry.ufs)),
+			},
+			bestOverlap: entry.bestOverlap,
+			ticketDiff:  ticketDiff,
 		})
 	}
 
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].ValorTotal != out[j].ValorTotal {
-			return out[i].ValorTotal > out[j].ValorTotal
+	sort.Slice(ranked, func(i, j int) bool {
+		if ranked[i].bestOverlap != ranked[j].bestOverlap {
+			return ranked[i].bestOverlap > ranked[j].bestOverlap
 		}
-		if out[i].ItensGanhos != out[j].ItensGanhos {
-			return out[i].ItensGanhos > out[j].ItensGanhos
+		if ranked[i].summary.ItensGanhos != ranked[j].summary.ItensGanhos {
+			return ranked[i].summary.ItensGanhos > ranked[j].summary.ItensGanhos
 		}
-		return out[i].CNPJVencedor < out[j].CNPJVencedor
+		if ranked[i].ticketDiff != ranked[j].ticketDiff {
+			return ranked[i].ticketDiff < ranked[j].ticketDiff
+		}
+		if ranked[i].summary.ValorTotal != ranked[j].summary.ValorTotal {
+			return ranked[i].summary.ValorTotal > ranked[j].summary.ValorTotal
+		}
+		return ranked[i].summary.CNPJVencedor < ranked[j].summary.CNPJVencedor
 	})
 
-	if len(out) > limit {
-		out = out[:limit]
+	if len(ranked) > limit {
+		ranked = ranked[:limit]
+	}
+	out := make([]CompetitorSummary, len(ranked))
+	for i, r := range ranked {
+		out[i] = r.summary
 	}
 	return out
 }
@@ -214,8 +365,20 @@ func (s *ClickHouseStore) QueryOrganHistory(ctx context.Context, orgaoCNPJ strin
 
 // QueryOrganHistoryForNiche agrega o historico do orgao filtrando os top 3 vencedores pelo nicho alvo (com fallback regional no mesmo nicho).
 func (s *ClickHouseStore) QueryOrganHistoryForNiche(ctx context.Context, orgaoCNPJ, targetNicho, uf string) (OrganHistoryStats, error) {
+	return s.QueryOrganHistoryMatched(ctx, orgaoCNPJ, uf, WinnerFilterCriteria{
+		Nicho: targetNicho,
+		Limit: 3,
+	})
+}
+
+// QueryOrganHistoryMatched agrega o historico do orgao filtrando vencedores por nicho, faixa de ticket e similaridade lexical.
+func (s *ClickHouseStore) QueryOrganHistoryMatched(ctx context.Context, orgaoCNPJ, uf string, criteria WinnerFilterCriteria) (OrganHistoryStats, error) {
 	cnpjSafe := strings.ReplaceAll(strings.TrimSpace(orgaoCNPJ), "'", "")
-	target := strings.ToLower(strings.TrimSpace(targetNicho))
+	target := strings.ToLower(strings.TrimSpace(criteria.Nicho))
+	criteria.Nicho = target
+	if criteria.Limit <= 0 {
+		criteria.Limit = 8
+	}
 	ufSafe := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(uf), "'", ""))
 	stats := OrganHistoryStats{
 		OrgaoCNPJ:    cnpjSafe,
@@ -276,7 +439,7 @@ func (s *ClickHouseStore) QueryOrganHistoryForNiche(ctx context.Context, orgaoCN
 		}
 	}
 
-	// 3. Top 3 vencedores recorrentes no nicho (orgao -> fallback regional no mesmo nicho)
+	// 3. Vencedores recorrentes aderentes no nicho/objeto/faixa (orgao -> fallback regional no mesmo nicho)
 	organItensSQL := fmt.Sprintf(`
 		SELECT
 			cnpj_vencedor AS cnpj,
@@ -291,7 +454,7 @@ func (s *ClickHouseStore) QueryOrganHistoryForNiche(ctx context.Context, orgaoCN
 		LIMIT 1000
 		FORMAT JSONEachRow`, cnpjSafe)
 
-	winners := AggregateTopWinnersByNiche(s.queryWinnerEvidence(ctx, organItensSQL), target, 3)
+	winners := AggregateTopWinners(s.queryWinnerEvidence(ctx, organItensSQL), criteria)
 
 	if len(winners) == 0 {
 		organContratosSQL := fmt.Sprintf(`
@@ -308,7 +471,7 @@ func (s *ClickHouseStore) QueryOrganHistoryForNiche(ctx context.Context, orgaoCN
 			ORDER BY data_vigencia_fim DESC
 			LIMIT 500
 			FORMAT JSONEachRow`, cnpjSafe)
-		winners = AggregateTopWinnersByNiche(s.queryWinnerEvidence(ctx, organContratosSQL), target, 3)
+		winners = AggregateTopWinners(s.queryWinnerEvidence(ctx, organContratosSQL), criteria)
 	}
 
 	nicheLabel := taxonomy.LabelFor(target)
@@ -353,7 +516,7 @@ func (s *ClickHouseStore) QueryOrganHistoryForNiche(ctx context.Context, orgaoCN
 			FORMAT JSONEachRow`, ufSafe)
 
 		regionRows := append(s.queryWinnerEvidence(ctx, regionItensSQL), s.queryWinnerEvidence(ctx, regionContratosSQL)...)
-		regionWinners := AggregateTopWinnersByNiche(regionRows, target, 3)
+		regionWinners := AggregateTopWinners(regionRows, criteria)
 		if len(regionWinners) > 0 {
 			stats.TopWinners = regionWinners
 			stats.WinnersScope = "region_same_niche"

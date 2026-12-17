@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -245,7 +246,13 @@ func (s *Server) handleTenderDossier(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	hist, err := s.ch.QueryOrganHistoryForNiche(r.Context(), tender.OrgaoCNPJ, tender.Nicho, tender.UF)
+	winnerCriteria := storage.WinnerFilterCriteria{
+		Nicho:          tender.Nicho,
+		TenderObject:   tender.ObjetoCompra,
+		EstimatedValue: tender.ValorTotalEstimado,
+		Limit:          8,
+	}
+	hist, err := s.ch.QueryOrganHistoryMatched(r.Context(), tender.OrgaoCNPJ, tender.UF, winnerCriteria)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
@@ -254,14 +261,13 @@ func (s *Server) handleTenderDossier(w http.ResponseWriter, r *http.Request) {
 	if hist.WinnersScope != "same_niche" && strings.TrimSpace(tender.OrgaoCNPJ) != "" && s.ch != nil {
 		if cnt, cntErr := s.ch.CountOrganContratos(r.Context(), tender.OrgaoCNPJ); cntErr == nil && cnt == 0 {
 			if inserted := s.syncOrganContratosOnDemand(r.Context(), tender.OrgaoCNPJ); inserted > 0 {
-				if refreshed, qErr := s.ch.QueryOrganHistoryForNiche(r.Context(), tender.OrgaoCNPJ, tender.Nicho, tender.UF); qErr == nil {
+				if refreshed, qErr := s.ch.QueryOrganHistoryMatched(r.Context(), tender.OrgaoCNPJ, tender.UF, winnerCriteria); qErr == nil {
 					hist = refreshed
 				}
 			}
 		}
 	}
 
-	decision := ComputeExplainableVerdict(*tender, items, fiscalScore, hist)
 	var paymentExec *fiscal.PaymentExecutionRate
 	var paymentWG sync.WaitGroup
 	paymentWG.Add(1)
@@ -271,6 +277,8 @@ func (s *Server) handleTenderDossier(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	enrichedWinners, sharedAlerts := s.enrichTopWinners(r.Context(), tender, hist.TopWinners)
+	syncOrganHistoryWithEnriched(&hist, enrichedWinners)
+	decision := ComputeExplainableVerdict(*tender, items, fiscalScore, hist)
 	paymentWG.Wait()
 	applyEnrichmentToVerdict(&decision, enrichedWinners, sharedAlerts)
 	if paymentExec != nil && paymentExec.DespesasLiquidadas > 0 {
@@ -302,10 +310,11 @@ func (s *Server) handleTenderDossier(w http.ResponseWriter, r *http.Request) {
 }
 
 const (
-	supplierCacheTTL           = 30 * 24 * time.Hour
-	dossierEnrichTimeout       = 3500 * time.Millisecond
-	onDemandContratosTimeout   = 8 * time.Second
-	maxEnrichedTopWinners      = 3
+	supplierCacheTTL         = 30 * 24 * time.Hour
+	dossierEnrichTimeout     = 4 * time.Second
+	onDemandContratosTimeout = 8 * time.Second
+	maxEnrichCandidates      = 6
+	maxEnrichedTopWinners    = 3
 )
 
 func (s *Server) syncOrganContratosOnDemand(ctx context.Context, orgaoCNPJ string) int {
@@ -355,16 +364,17 @@ func (s *Server) enrichTopWinners(
 		return []EnrichedCompetitor{}, nil
 	}
 
-	limit := min(maxEnrichedTopWinners, len(winners))
+	limit := min(maxEnrichCandidates, len(winners))
 	results := make([]EnrichedCompetitor, limit)
 	profiles := make([]enrichment.SupplierProfile, limit)
 	hasProfile := make([]bool, limit)
 	lookupKeys := make([]string, limit)
 
-	var tenderMun, tenderUF string
+	var tenderMun, tenderUF, tenderObj string
 	if tender != nil {
 		tenderMun = tender.MunicipioNome
 		tenderUF = tender.UF
+		tenderObj = tender.ObjetoCompra
 	}
 
 	client := s.cnpjClient
@@ -427,20 +437,55 @@ func (s *Server) enrichTopWinners(
 	}
 	wg.Wait()
 
-	validProfiles := make([]enrichment.SupplierProfile, 0, limit)
+	type candidateEntry struct {
+		comp       EnrichedCompetitor
+		profile    enrichment.SupplierProfile
+		hasProfile bool
+		lookupKey  string
+		cnaeScore  int
+	}
+	compatible := make([]candidateEntry, 0, limit)
 	for i := 0; i < limit; i++ {
-		if hasProfile[i] {
-			validProfiles = append(validProfiles, profiles[i])
+		cnaeScore, ok := enrichment.ScoreCNAECompatibility(results[i].CNAEPrincipal, tenderObj)
+		if !ok {
+			continue
+		}
+		compatible = append(compatible, candidateEntry{
+			comp:       results[i],
+			profile:    profiles[i],
+			hasProfile: hasProfile[i],
+			lookupKey:  lookupKeys[i],
+			cnaeScore:  cnaeScore,
+		})
+	}
+
+	sort.SliceStable(compatible, func(i, j int) bool {
+		return compatible[i].cnaeScore > compatible[j].cnaeScore
+	})
+
+	if len(compatible) > maxEnrichedTopWinners {
+		compatible = compatible[:maxEnrichedTopWinners]
+	}
+
+	finalLen := len(compatible)
+	finalResults := make([]EnrichedCompetitor, finalLen)
+	finalLookupKeys := make([]string, finalLen)
+	validProfiles := make([]enrichment.SupplierProfile, 0, finalLen)
+	for i, c := range compatible {
+		finalResults[i] = c.comp
+		finalLookupKeys[i] = c.lookupKey
+		if c.hasProfile {
+			validProfiles = append(validProfiles, c.profile)
 		}
 	}
 
 	byCNPJ, rawAlerts := enrichment.DetectSharedPartners(validProfiles)
-	for i := 0; i < limit; i++ {
-		if lookupKeys[i] == "" {
+	for i := 0; i < finalLen; i++ {
+		if finalLookupKeys[i] == "" {
 			continue
 		}
-		if partners := byCNPJ[lookupKeys[i]]; len(partners) > 0 {
-			results[i].SharedPartners = partners
+		if partners := byCNPJ[finalLookupKeys[i]]; len(partners) > 0 {
+			finalResults[i].SharedPartners = partners
 		}
 	}
 
@@ -455,29 +500,66 @@ func (s *Server) enrichTopWinners(
 		}
 	}
 
-	if s.pg != nil && len(results) > 0 {
-		allCNPJs := make([]string, 0, limit)
-		for _, k := range lookupKeys {
+	if s.pg != nil && finalLen > 0 {
+		allCNPJs := make([]string, 0, finalLen)
+		for _, k := range finalLookupKeys {
 			if k != "" {
 				allCNPJs = append(allCNPJs, k)
 			}
 		}
 		if len(allCNPJs) > 0 {
 			if ceisByCNPJ, err := s.pg.QueryActiveCEISByCNPJs(ctx, allCNPJs); err == nil && len(ceisByCNPJ) > 0 {
-				for i := 0; i < limit; i++ {
-					if lookupKeys[i] == "" {
+				for i := 0; i < finalLen; i++ {
+					if finalLookupKeys[i] == "" {
 						continue
 					}
-					if sanctions := ceisByCNPJ[lookupKeys[i]]; len(sanctions) > 0 {
-						results[i].IsSanctionedCEIS = true
-						results[i].CEISSanctionSummary = formatCEISSanctionSummary(sanctions[0])
+					if sanctions := ceisByCNPJ[finalLookupKeys[i]]; len(sanctions) > 0 {
+						finalResults[i].IsSanctionedCEIS = true
+						finalResults[i].CEISSanctionSummary = formatCEISSanctionSummary(sanctions[0])
 					}
 				}
 			}
 		}
 	}
 
-	return results, alerts
+	return finalResults, alerts
+}
+
+func syncOrganHistoryWithEnriched(hist *storage.OrganHistoryStats, enriched []EnrichedCompetitor) {
+	if hist == nil {
+		return
+	}
+	if len(enriched) == 0 {
+		hist.TopWinners = []storage.CompetitorSummary{}
+		hist.WinnersScope = "none"
+		hist.WinnersScopeLabel = ""
+		return
+	}
+	byCNPJ := make(map[string]storage.CompetitorSummary, len(hist.TopWinners))
+	for _, w := range hist.TopWinners {
+		if norm, err := contracts.NormalizeCNPJ(w.CNPJVencedor); err == nil {
+			byCNPJ[norm] = w
+		} else {
+			byCNPJ[strings.TrimSpace(w.CNPJVencedor)] = w
+		}
+	}
+	synced := make([]storage.CompetitorSummary, 0, len(enriched))
+	for _, ew := range enriched {
+		if orig, ok := byCNPJ[ew.CNPJ]; ok {
+			if strings.TrimSpace(orig.RazaoSocial) == "" && ew.RazaoSocial != "" {
+				orig.RazaoSocial = ew.RazaoSocial
+			}
+			synced = append(synced, orig)
+		} else {
+			synced = append(synced, storage.CompetitorSummary{
+				CNPJVencedor: ew.CNPJ,
+				RazaoSocial:  ew.RazaoSocial,
+				ItensGanhos:  ew.Vitorias,
+				ValorTotal:   ew.ValorTotal,
+			})
+		}
+	}
+	hist.TopWinners = synced
 }
 
 func (s *Server) loadOrFetchSupplierProfile(

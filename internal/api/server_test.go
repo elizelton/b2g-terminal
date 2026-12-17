@@ -705,3 +705,62 @@ func TestResolvePaymentRate_BestEffortAndValidation(t *testing.T) {
 		t.Fatalf("resultado inesperado: %+v", got)
 	}
 }
+
+func TestEnrichTopWinners_CNAERerankFiltersIncompatibleAndKeepsTop3(t *testing.T) {
+	cnpjStub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/cnpj/v1/11111111000111":
+			_, _ = w.Write([]byte(`{"razao_social":"CARROCERIAS SUL LTDA","cnae_fiscal_descricao":"Fabricação de cabines, carrocerias e reboques para caminhões","municipio":"Ponta Grossa","uf":"PR"}`))
+		case "/api/cnpj/v1/22222222000122":
+			_, _ = w.Write([]byte(`{"razao_social":"AUTO ATACADO LTDA","cnae_fiscal_descricao":"Comércio por atacado de automóveis, camionetas e utilitários novos e usados","municipio":"Curitiba","uf":"PR"}`))
+		case "/api/cnpj/v1/33333333000133":
+			_, _ = w.Write([]byte(`{"razao_social":"PECAS CENTRO LTDA","cnae_fiscal_descricao":"Comércio varejista de peças e acessórios novos para veículos automotores","municipio":"Ponta Grossa","uf":"PR"}`))
+		case "/api/cnpj/v1/44444444000144":
+			_, _ = w.Write([]byte(`{"razao_social":"OFICINA MECANICA SPIN LTDA","cnae_fiscal_descricao":"Manutenção e reparação mecânica de veículos automotores","municipio":"Ponta Grossa","uf":"PR"}`))
+		case "/api/cnpj/v1/55555555000155":
+			_, _ = w.Write([]byte(`{"razao_social":"AUTO CENTER PARANA LTDA","cnae_fiscal_descricao":"Serviços de alinhamento e balanceamento e manutenção mecânica","municipio":"Ponta Grossa","uf":"PR"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer cnpjStub.Close()
+
+	srv := NewServer(nil, nil, WithCNPJClient(enrichment.NewCNPJClientWithBases(cnpjStub.URL, cnpjStub.URL, cnpjStub.Client())))
+	tender := &storage.RegionalTenderRow{
+		NumeroControlePNCP: "76175884000187-1-000042/2026",
+		ObjetoCompra:       "REVISÃO 60.000 KM - MANUTENÇÃO CORRETIVA E PREVENTIVA - Veículo SPIN",
+		MunicipioNome:      "Ponta Grossa",
+		UF:                 "PR",
+	}
+	winners := []storage.CompetitorSummary{
+		{CNPJVencedor: "11111111000111", RazaoSocial: "CARROCERIAS SUL LTDA", ItensGanhos: 5, ValorTotal: 365000},
+		{CNPJVencedor: "22222222000122", RazaoSocial: "AUTO ATACADO LTDA", ItensGanhos: 4, ValorTotal: 205000},
+		{CNPJVencedor: "33333333000133", RazaoSocial: "PECAS CENTRO LTDA", ItensGanhos: 3, ValorTotal: 15000},
+		{CNPJVencedor: "44444444000144", RazaoSocial: "OFICINA MECANICA SPIN LTDA", ItensGanhos: 2, ValorTotal: 6500},
+		{CNPJVencedor: "55555555000155", RazaoSocial: "AUTO CENTER PARANA LTDA", ItensGanhos: 1, ValorTotal: 7000},
+	}
+
+	enriched, _ := srv.enrichTopWinners(context.Background(), tender, winners)
+	if len(enriched) != 3 {
+		t.Fatalf("esperado Top 3 apos filtro e rerank, obtido %d: %+v", len(enriched), enriched)
+	}
+	if enriched[0].CNPJ != "44444444000144" || enriched[1].CNPJ != "55555555000155" || enriched[2].CNPJ != "33333333000133" {
+		t.Fatalf("esperado oficinas em #1/#2 e pecas em #3 (carroceria e atacado excluidos), obtido: %+v", enriched)
+	}
+
+	// Todos descartados -> syncOrganHistoryWithEnriched zera TopWinners e define WinnersScope = "none"
+	hist := storage.OrganHistoryStats{
+		TopWinners:        winners[:2],
+		WinnersScope:      "same_niche",
+		WinnersScopeLabel: "Em Frota",
+	}
+	noneEnriched, _ := srv.enrichTopWinners(context.Background(), tender, winners[:2])
+	if len(noneEnriched) != 0 {
+		t.Fatalf("esperado 0 vencedores quando todos tem CNAE incompativel, obtido %+v", noneEnriched)
+	}
+	syncOrganHistoryWithEnriched(&hist, noneEnriched)
+	if len(hist.TopWinners) != 0 || hist.WinnersScope != "none" || hist.WinnersScopeLabel != "" {
+		t.Fatalf("esperado OrganHistory limpo com WinnersScope=none, obtido %+v", hist)
+	}
+}

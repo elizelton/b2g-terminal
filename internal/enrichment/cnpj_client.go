@@ -274,3 +274,122 @@ func normalizeCompareText(s string) string {
 	}
 	return strings.ToUpper(clean)
 }
+
+var maintenanceTenderKeywords = []string{
+	"manutencao",
+	"revisao",
+	"conserto",
+	"reparo",
+	"oficina",
+	"mecanica",
+	"alinhamento",
+	"balanceamento",
+	"troca de oleo",
+}
+
+var maintenanceCNAEKeywords = []string{
+	"manutencao",
+	"reparacao",
+	"mecanica",
+	"oficina",
+	"borracharia",
+	"retifica",
+	"lanternagem",
+}
+
+var incompatibleMaintenanceCNAEKeywords = []string{
+	"fabricacao de cabines",
+	"carrocerias",
+	"reboques",
+	"comercio por atacado de automoveis",
+	"comercio atacadista de maquinas",
+	"tratores",
+	"implementos agricolas",
+}
+
+var cnaeStopwords = map[string]struct{}{
+	"para": {}, "sobre": {}, "entre": {}, "outros": {}, "outras": {},
+	"comercio": {}, "servicos": {}, "servico": {}, "contratacao": {}, "aquisicao": {},
+	"fornecimento": {}, "empresa": {}, "geral": {}, "gerais": {}, "novos": {}, "usados": {},
+	"varejista": {}, "atacadista": {}, "produtos": {}, "artigos": {},
+}
+
+// ScoreCNAECompatibility avalia a compatibilidade entre o CNAE principal do fornecedor e o objeto do edital.
+func ScoreCNAECompatibility(cnaePrincipal, tenderObject string) (score int, compatible bool) {
+	cnaeNorm := normalizeLowerAlphaNum(cnaePrincipal)
+	objNorm := normalizeLowerAlphaNum(tenderObject)
+	if cnaeNorm == "" || objNorm == "" {
+		return 0, true
+	}
+
+	if containsAnySubstring(objNorm, maintenanceTenderKeywords...) {
+		if containsAnySubstring(cnaeNorm, maintenanceCNAEKeywords...) {
+			return 20, true
+		}
+		if !containsAnySubstring(cnaeNorm, "manutencao", "reparacao") &&
+			containsAnySubstring(cnaeNorm, incompatibleMaintenanceCNAEKeywords...) {
+			return -20, false
+		}
+	}
+
+	cnaeTokens := extractTechnicalTokens(cnaeNorm)
+	objTokens := extractTechnicalTokens(objNorm)
+	for _, ot := range objTokens {
+		for _, ct := range cnaeTokens {
+			if ot == ct || (len(ot) >= 5 && len(ct) >= 5 && ot[:5] == ct[:5]) {
+				score += 5
+				break
+			}
+		}
+		if score >= 15 {
+			return 15, true
+		}
+	}
+	return score, true
+}
+
+func normalizeLowerAlphaNum(s string) string {
+	clean := normalizeCompareText(s)
+	if clean == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(clean))
+	for _, r := range clean {
+		if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			b.WriteRune(unicode.ToLower(r))
+		} else {
+			b.WriteByte(' ')
+		}
+	}
+	return strings.Join(strings.Fields(b.String()), " ")
+}
+
+func containsAnySubstring(text string, needles ...string) bool {
+	for _, n := range needles {
+		if strings.Contains(text, n) {
+			return true
+		}
+	}
+	return false
+}
+
+func extractTechnicalTokens(norm string) []string {
+	fields := strings.Fields(norm)
+	out := make([]string, 0, len(fields))
+	seen := make(map[string]struct{}, len(fields))
+	for _, tok := range fields {
+		if len(tok) < 5 {
+			continue
+		}
+		if _, isStop := cnaeStopwords[tok]; isStop {
+			continue
+		}
+		if _, dup := seen[tok]; dup {
+			continue
+		}
+		seen[tok] = struct{}{}
+		out = append(out, tok)
+	}
+	return out
+}

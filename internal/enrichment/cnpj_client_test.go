@@ -224,3 +224,68 @@ func TestDetectSharedPartners(t *testing.T) {
 		t.Fatalf("byCNPJ 33444555000103 inesperado: %v", byCNPJ["33444555000103"])
 	}
 }
+
+func TestScoreCNAECompatibility(t *testing.T) {
+	spinObj := "REVISÃO 60.000 KM - MANUTENÇÃO CORRETIVA E PREVENTIVA - Veículo SPIN"
+
+	cases := []struct {
+		name           string
+		cnae           string
+		tenderObj      string
+		wantScore      int
+		wantCompatible bool
+	}{
+		{
+			name:           "oficina mecanica em edital de revisao/manutencao",
+			cnae:           "Manutenção e reparação mecânica de veículos automotores",
+			tenderObj:      spinObj,
+			wantScore:      20,
+			wantCompatible: true,
+		},
+		{
+			name:           "fabricacao de carrocerias incompativel com revisao",
+			cnae:           "Fabricação de cabines, carrocerias e reboques para caminhões",
+			tenderObj:      spinObj,
+			wantScore:      -20,
+			wantCompatible: false,
+		},
+		{
+			name:           "comercio atacadista de automoveis incompativel com revisao",
+			cnae:           "Comércio por atacado de automóveis, camionetas e utilitários novos e usados",
+			tenderObj:      spinObj,
+			wantScore:      -20,
+			wantCompatible: false,
+		},
+		{
+			name:           "comercio atacadista de maquinas e tratores incompativel com manutencao",
+			cnae:           "Comércio atacadista de máquinas, aparelhos e equipamentos para uso agropecuário; tratores",
+			tenderObj:      spinObj,
+			wantScore:      -20,
+			wantCompatible: false,
+		},
+		{
+			name:           "neutro quando sem cnae ou objeto",
+			cnae:           "",
+			tenderObj:      spinObj,
+			wantScore:      0,
+			wantCompatible: true,
+		},
+		{
+			name:           "match tecnico geral por tokens",
+			cnae:           "Comércio atacadista de medicamentos e drogas de uso humano",
+			tenderObj:      "Aquisição de medicamentos hospitalares",
+			wantScore:      5,
+			wantCompatible: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			score, compatible := ScoreCNAECompatibility(tc.cnae, tc.tenderObj)
+			if score != tc.wantScore || compatible != tc.wantCompatible {
+				t.Fatalf("ScoreCNAECompatibility(%q, %q) = (%d, %v), esperado (%d, %v)",
+					tc.cnae, tc.tenderObj, score, compatible, tc.wantScore, tc.wantCompatible)
+			}
+		})
+	}
+}

@@ -23,8 +23,35 @@ type DeepSyncSummary struct {
 	UF                string `json:"uf"`
 	TendersScanned    int    `json:"tenders_scanned"`
 	ItemsIngested     int    `json:"items_ingested"`
+	ResultsIngested   int    `json:"results_ingested"`
 	ContractsIngested int    `json:"contracts_ingested"`
 	Errors            int    `json:"errors"`
+}
+
+const maxResultsItemsPerTender = 5
+
+func toItemResultadoRow(item ItemResultadoNormalized) storage.ItemResultadoRow {
+	return storage.ItemResultadoRow{
+		ItemKey:                 item.ItemKey,
+		NumeroControlePNCP:      item.NumeroControlePNCP,
+		OrgaoCNPJ:               item.OrgaoCNPJ,
+		UF:                      item.UF,
+		CodigoIBGE:              item.CodigoIBGE,
+		NumeroItem:              item.NumeroItem,
+		CodigoCATMAT:            item.CodigoCATMAT,
+		Descricao:               item.Descricao,
+		UnidadeMedida:           item.UnidadeMedida,
+		CNPJVencedor:            item.CNPJVencedor,
+		RazaoSocialVencedor:     item.RazaoSocialVencedor,
+		PorteVencedor:           item.PorteVencedor,
+		IsMEEPP:                 item.IsMEEPP,
+		QuantidadeHomologada:    item.QuantidadeHomologada,
+		ValorUnitarioEstimado:   item.ValorUnitarioEstimado,
+		ValorUnitarioHomologado: item.ValorUnitarioHomologado,
+		ValorTotalHomologado:    item.ValorTotalHomologado,
+		DataResultado:           storage.FormatCHTime(item.DataResultado),
+		IngestedAt:              storage.FormatCHTime(item.IngestedAt),
+	}
 }
 
 // SyncRegionDeepData busca itens reais dos editais da macrorregiao e contratos vigentes no PNCP.
@@ -123,6 +150,55 @@ func SyncRegionDeepData(ctx context.Context, client *Client, ch *storage.ClickHo
 				continue
 			}
 			summary.ItemsIngested += len(rows)
+		}
+
+		// Coleta resultados homologados para os primeiros ate 5 itens de cada edital
+		itemCtx := ItemContext{
+			NumeroControlePNCP: t.NumeroControlePNCP,
+			OrgaoCNPJ:          t.OrgaoCNPJ,
+			UF:                 t.UF,
+			CodigoIBGE:         t.CodigoIBGE,
+		}
+		if strings.TrimSpace(itemCtx.OrgaoCNPJ) == "" {
+			itemCtx.OrgaoCNPJ = cnpj
+		}
+		var resultRows []storage.ItemResultadoRow
+		checkedItems := 0
+		for _, it := range rawItems {
+			if it.NumeroItem <= 0 {
+				continue
+			}
+			if checkedItems >= maxResultsItemsPerTender {
+				break
+			}
+			checkedItems++
+
+			resultados, resErr := client.FetchResultadosItem(ctx, cnpj, ano, seq, it.NumeroItem)
+			if resErr != nil {
+				summary.Errors++
+				continue
+			}
+			if len(resultados) == 0 {
+				continue
+			}
+			itemForNorm := it
+			if strings.TrimSpace(itemForNorm.CodigoCatalogo) == "" {
+				itemForNorm.CodigoCatalogo = strings.TrimSpace(it.CatalogoCodigoItem)
+			}
+			for _, res := range resultados {
+				norm, normErr := NormalizeItemResultado(itemCtx, itemForNorm, res, now)
+				if normErr != nil {
+					continue
+				}
+				resultRows = append(resultRows, toItemResultadoRow(norm))
+			}
+		}
+		if len(resultRows) > 0 {
+			if insErr := ch.InsertResultadosBatch(ctx, resultRows); insErr != nil {
+				summary.Errors++
+			} else {
+				summary.ResultsIngested += len(resultRows)
+			}
 		}
 	}
 
