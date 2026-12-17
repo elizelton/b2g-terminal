@@ -469,6 +469,7 @@ export interface RegionalTendersResponse {
   ibges?: string[];
   niches?: string[];
   q?: string;
+  include_inexigibilidade?: boolean;
   kpis: RegionalKPIs;
   niche_breakdown?: NicheBreakdownItem[];
   tenders: RegionalTenderRow[];
@@ -613,6 +614,7 @@ export const b2gApi = {
     niches?: string[];
     q?: string;
     me_epp_only?: boolean;
+    include_inexigibilidade?: boolean;
     limit?: number;
   }) => {
     const qs = new URLSearchParams();
@@ -622,6 +624,7 @@ export const b2gApi = {
     if (params?.niches && params.niches.length > 0) qs.set("niches", params.niches.join(","));
     if (params?.q) qs.set("q", params.q);
     if (params?.me_epp_only) qs.set("me_epp_only", "true");
+    if (params?.include_inexigibilidade) qs.set("include_inexigibilidade", "true");
     if (params?.limit) qs.set("limit", String(params.limit));
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return request<RegionalTendersResponse>(`/api/v1/region/tenders${suffix}`);

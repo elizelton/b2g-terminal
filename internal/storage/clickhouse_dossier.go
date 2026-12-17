@@ -316,6 +316,7 @@ func (s *ClickHouseStore) QueryTenderByNumeroControle(ctx context.Context, numer
 			toString(data_publicacao) AS data_publicacao
 		FROM pncp_contratacoes FINAL
 		WHERE numero_controle_pncp = '%s'
+		ORDER BY ingested_at DESC
 		LIMIT 1
 		FORMAT JSONEachRow`, ncSafe)
 
@@ -401,8 +402,16 @@ func (s *ClickHouseStore) QueryOrganHistoryMatched(ctx context.Context, orgaoCNP
 			toUInt64(count()) AS total_editais,
 			round(sum(valor_total_estimado), 2) AS volume_estimado_total,
 			round(sum(valor_total_homologado), 2) AS volume_homologado_total
-		FROM pncp_contratacoes FINAL
-		WHERE orgao_cnpj = '%s'
+		FROM (
+			SELECT
+				numero_controle_pncp,
+				valor_total_estimado,
+				valor_total_homologado
+			FROM pncp_contratacoes FINAL
+			WHERE orgao_cnpj = '%s'
+			ORDER BY ingested_at DESC
+			LIMIT 1 BY numero_controle_pncp
+		)
 		FORMAT JSONEachRow`, cnpjSafe)
 
 	if out, err := s.Exec(ctx, tendersSQL); err == nil && strings.TrimSpace(out) != "" {

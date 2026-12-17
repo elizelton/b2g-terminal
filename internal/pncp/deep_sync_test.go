@@ -230,3 +230,77 @@ func TestSyncRegionDeepData_CollectsResultsForUpToFiveItems(t *testing.T) {
 		t.Fatalf("resultados inseridos inesperados: %s", insertedResultadosBody)
 	}
 }
+
+func TestSyncRegionDeepData_BalancedLargeAndMEEPPSelection(t *testing.T) {
+	var mu sync.Mutex
+	var regionQueries []string
+	var scannedItens []string
+
+	pncpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/itens"):
+			mu.Lock()
+			scannedItens = append(scannedItens, r.URL.Path)
+			mu.Unlock()
+			_, _ = w.Write([]byte(`[]`))
+		case r.URL.Path == "/v1/contratos":
+			_, _ = w.Write([]byte(`{"data":[],"totalRegistros":0,"totalPaginas":0,"numeroPagina":1,"paginasRestantes":0}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer pncpSrv.Close()
+
+	chSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bodyBytes, _ := io.ReadAll(r.Body)
+		bodyStr := string(bodyBytes)
+
+		if strings.Contains(bodyStr, "FROM pncp_contratacoes") {
+			mu.Lock()
+			regionQueries = append(regionQueries, bodyStr)
+			mu.Unlock()
+			if strings.Contains(bodyStr, "valor_total_estimado <= 80000.00") {
+				// Retorna um novo edital ME/EPP e um duplicado do lote large para validar deduplicacao
+				_, _ = fmt.Fprintln(w, `{"numero_controle_pncp":"76175884000187-1-000010/2026","orgao_cnpj":"76175884000187","uf":"PR","codigo_ibge":"4119905","objeto_compra":"Revisao veiculo","valor_total_estimado":45000}`)
+				_, _ = fmt.Fprintln(w, `{"numero_controle_pncp":"76175884000187-1-000001/2026","orgao_cnpj":"76175884000187","uf":"PR","codigo_ibge":"4119905","objeto_compra":"Obra grande","valor_total_estimado":900000}`)
+				return
+			}
+			_, _ = fmt.Fprintln(w, `{"numero_controle_pncp":"76175884000187-1-000001/2026","orgao_cnpj":"76175884000187","uf":"PR","codigo_ibge":"4119905","objeto_compra":"Obra grande","valor_total_estimado":900000}`)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer chSrv.Close()
+
+	pncpClient := NewClient(WithBaseURL(pncpSrv.URL), WithRateLimit(100, 50))
+	chStore := storage.NewClickHouseStore(chSrv.URL, "b2g", "b2g", "pass")
+
+	sum, err := SyncRegionDeepData(context.Background(), pncpClient, chStore, DeepSyncConfig{
+		UF:            "PR",
+		IBGECodes:     []string{"4119905"},
+		MaxTenders:    4,
+		ContractDays:  30,
+		ContractPages: 1,
+	})
+	if err != nil {
+		t.Fatalf("SyncRegionDeepData erro: %v", err)
+	}
+	if len(regionQueries) != 2 {
+		t.Fatalf("esperado 2 consultas regionais (grandes + ME/EPP), obtido %d", len(regionQueries))
+	}
+	if strings.Contains(regionQueries[0], "valor_total_estimado <= 80000.00") {
+		t.Fatalf("primeira consulta nao deveria filtrar MaxValue=80000: %s", regionQueries[0])
+	}
+	if !strings.Contains(regionQueries[1], "valor_total_estimado <= 80000.00") {
+		t.Fatalf("segunda consulta deveria filtrar MaxValue=80000: %s", regionQueries[1])
+	}
+	for i, q := range regionQueries {
+		if !strings.Contains(q, "positionCaseInsensitiveUTF8(modalidade_nome, 'inexigibilidade') = 0") {
+			t.Fatalf("consulta #%d deveria excluir inexigibilidade: %s", i, q)
+		}
+	}
+	if sum.TendersScanned != 2 || len(scannedItens) != 2 {
+		t.Fatalf("esperado 2 editais unicos escaneados apos deduplicacao, obtido scanned=%d paths=%v", sum.TendersScanned, scannedItens)
+	}
+}

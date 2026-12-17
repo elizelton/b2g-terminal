@@ -153,7 +153,7 @@ func detectCEISColumns(header []string) (cnpjIdx, tipoIdx, orgaoIdx, dataInicioI
 		if cnpjIdx == -1 && (strings.Contains(h, "CNPJ") || strings.Contains(h, "CPF OU CNPJ")) {
 			cnpjIdx = i
 		}
-		if tipoIdx == -1 && (strings.Contains(h, "TIPO DE SANCAO") || strings.Contains(h, "TIPO_SANCAO") || strings.Contains(h, "TIPO SANCAO")) {
+		if tipoIdx == -1 && (strings.Contains(h, "TIPO DE SANCAO") || strings.Contains(h, "TIPO_SANCAO") || strings.Contains(h, "TIPO SANCAO") || strings.Contains(h, "CATEGORIA DA SANCAO") || strings.Contains(h, "CATEGORIA SANCAO")) {
 			tipoIdx = i
 		}
 		if h == "ORGAO SANCIONADOR" || h == "ORGAO_SANCIONADOR" {

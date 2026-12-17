@@ -102,6 +102,7 @@ export function RegionalRadar() {
   const activeNiche = searchParams.get("niche") || "";
   const urlQuery = searchParams.get("q") || "";
   const modalidade = searchParams.get("mod") || "";
+  const includeInex = searchParams.get("inex") === "1";
   const chip = (searchParams.get("chip") as QuickChip) || "all";
 
   const effectiveIBGEs = useMemo(() => {
@@ -172,6 +173,7 @@ export function RegionalRadar() {
       effectiveNiches.join(","),
       urlQuery,
       chip === "me_epp",
+      includeInex,
     ],
     queryFn: () =>
       b2gApi.regionTenders({
@@ -180,6 +182,7 @@ export function RegionalRadar() {
         niches: effectiveNiches,
         q: urlQuery,
         me_epp_only: chip === "me_epp" ? true : undefined,
+        include_inexigibilidade: includeInex || undefined,
         limit: 100,
       }),
   });
@@ -738,6 +741,32 @@ export function RegionalRadar() {
                   ))}
                 </select>
               ) : null}
+
+              <button
+                type="button"
+                aria-pressed={includeInex}
+                onClick={() => {
+                  const nextInex = !includeInex;
+                  updateParams({
+                    inex: nextInex ? "1" : "",
+                    ...(!nextInex && modalidade === "Inexigibilidade" ? { mod: "" } : {}),
+                  });
+                }}
+                className={cn(
+                  "inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[12px] transition-colors cursor-pointer",
+                  includeInex
+                    ? "border-action/50 bg-action/12 font-medium text-action"
+                    : "border-border-default bg-canvas text-text-secondary hover:border-border-strong hover:text-text-primary",
+                )}
+              >
+                <span
+                  className={cn(
+                    "h-1.5 w-1.5 rounded-full",
+                    includeInex ? "bg-action" : "bg-text-muted",
+                  )}
+                />
+                Incluir inexigibilidades
+              </button>
 
               <div className="relative w-64">
                 <Search

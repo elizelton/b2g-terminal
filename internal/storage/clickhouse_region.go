@@ -78,12 +78,14 @@ type NicheBreakdownItem struct {
 
 // RegionalOverviewParams encapsula filtros de macrorregiao e taxonomia no Radar.
 type RegionalOverviewParams struct {
-	UF        string
-	IBGECodes []string
-	Search    string
-	Niches    []string
-	MEEPPOnly bool
-	Limit     int
+	UF                     string
+	IBGECodes              []string
+	Search                 string
+	Niches                 []string
+	MEEPPOnly              bool
+	IncludeInexigibilidade bool
+	MaxValue               float64
+	Limit                  int
 }
 
 // RegionalOverviewResult agrupa KPIs, editais classificados, breakdown de nichos e top concorrentes.
@@ -126,6 +128,12 @@ func (s *ClickHouseStore) QueryRegionalOverview(ctx context.Context, params Regi
 	if qSafe != "" {
 		where += fmt.Sprintf(" AND (positionCaseInsensitiveUTF8(objeto_compra, '%s') > 0 OR positionCaseInsensitiveUTF8(orgao_razao_social, '%s') > 0)", qSafe, qSafe)
 	}
+	if !params.IncludeInexigibilidade {
+		where += " AND positionCaseInsensitiveUTF8(modalidade_nome, 'inexigibilidade') = 0"
+	}
+	if params.MaxValue > 0 {
+		where += fmt.Sprintf(" AND valor_total_estimado > 0 AND valor_total_estimado <= %.2f", params.MaxValue)
+	}
 
 	// 1. Carrega editais da macrorregiao para classificacao deterministica em Go + breakdown exato
 	tendersSQL := fmt.Sprintf(`
@@ -134,8 +142,16 @@ func (s *ClickHouseStore) QueryRegionalOverview(ctx context.Context, params Regi
 			municipio_nome, modalidade_nome, situacao_nome, objeto_compra,
 			valor_total_estimado, valor_total_homologado,
 			toString(data_publicacao) AS data_publicacao
-		FROM pncp_contratacoes FINAL
-		WHERE %s
+		FROM (
+			SELECT
+				numero_controle_pncp, orgao_cnpj, orgao_razao_social, uf, codigo_ibge,
+				municipio_nome, modalidade_nome, situacao_nome, objeto_compra,
+				valor_total_estimado, valor_total_homologado, data_publicacao
+			FROM pncp_contratacoes FINAL
+			WHERE %s
+			ORDER BY ingested_at DESC
+			LIMIT 1 BY numero_controle_pncp
+		)
 		ORDER BY valor_total_estimado DESC, data_publicacao DESC
 		LIMIT %d
 		FORMAT JSONEachRow`, where, maxRegionalScanRows)
@@ -150,6 +166,7 @@ func (s *ClickHouseStore) QueryRegionalOverview(ctx context.Context, params Regi
 	eligibleIDs := make([]string, 0, limit)
 	municipiosSet := make(map[string]struct{})
 	orgaosSet := make(map[string]struct{})
+	seen := make(map[string]struct{})
 	var kpis RegionalKPIs
 
 	sc := bufio.NewScanner(strings.NewReader(tendersOut))
@@ -162,6 +179,12 @@ func (s *ClickHouseStore) QueryRegionalOverview(ctx context.Context, params Regi
 		var row RegionalTenderRow
 		if err := json.Unmarshal([]byte(line), &row); err != nil {
 			return RegionalOverviewResult{}, fmt.Errorf("decode tender row: %w", err)
+		}
+		if nc := strings.TrimSpace(row.NumeroControlePNCP); nc != "" {
+			if _, dup := seen[nc]; dup {
+				continue
+			}
+			seen[nc] = struct{}{}
 		}
 
 		slug, label := taxonomy.ClassifyWithLabel(row.ObjetoCompra)

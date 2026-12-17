@@ -119,17 +119,18 @@ func (s *Server) handleOrganFiscal(w http.ResponseWriter, r *http.Request) {
 }
 
 type RegionalTendersResponse struct {
-	UF             string                       `json:"uf"`
-	CodigoIBGE     string                       `json:"codigo_ibge,omitempty"`
-	IBGECodes      []string                     `json:"ibges,omitempty"`
-	Niches         []string                     `json:"niches,omitempty"`
-	MEEPPOnly      bool                         `json:"me_epp_only,omitempty"`
-	Query          string                       `json:"q,omitempty"`
-	KPIs           storage.RegionalKPIs         `json:"kpis"`
-	NicheBreakdown []storage.NicheBreakdownItem `json:"niche_breakdown"`
-	Tenders        []storage.RegionalTenderRow  `json:"tenders"`
-	TopCompetitors []storage.CompetitorSummary  `json:"top_competitors"`
-	QueryMS        float64                      `json:"query_ms"`
+	UF                     string                       `json:"uf"`
+	CodigoIBGE             string                       `json:"codigo_ibge,omitempty"`
+	IBGECodes              []string                     `json:"ibges,omitempty"`
+	Niches                 []string                     `json:"niches,omitempty"`
+	MEEPPOnly              bool                         `json:"me_epp_only,omitempty"`
+	IncludeInexigibilidade bool                         `json:"include_inexigibilidade"`
+	Query                  string                       `json:"q,omitempty"`
+	KPIs                   storage.RegionalKPIs         `json:"kpis"`
+	NicheBreakdown         []storage.NicheBreakdownItem `json:"niche_breakdown"`
+	Tenders                []storage.RegionalTenderRow  `json:"tenders"`
+	TopCompetitors         []storage.CompetitorSummary  `json:"top_competitors"`
+	QueryMS                float64                      `json:"query_ms"`
 }
 
 func (s *Server) handleRegionalTenders(w http.ResponseWriter, r *http.Request) {
@@ -174,6 +175,8 @@ func (s *Server) handleRegionalTenders(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	meEPPParam := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("me_epp_only")))
 	meEPPOnly := meEPPParam == "true" || meEPPParam == "1"
+	rawInex := strings.TrimSpace(r.URL.Query().Get("include_inexigibilidade"))
+	includeInexigibilidade := strings.EqualFold(rawInex, "true") || rawInex == "1"
 	limit := 25
 	if rawLim := strings.TrimSpace(r.URL.Query().Get("limit")); rawLim != "" {
 		if l, err := strconv.Atoi(rawLim); err == nil && l > 0 && l <= 100 {
@@ -183,12 +186,13 @@ func (s *Server) handleRegionalTenders(w http.ResponseWriter, r *http.Request) {
 
 	start := time.Now()
 	res, err := s.ch.QueryRegionalOverview(r.Context(), storage.RegionalOverviewParams{
-		UF:        uf,
-		IBGECodes: ibgeList,
-		Search:    q,
-		Niches:    niches,
-		MEEPPOnly: meEPPOnly,
-		Limit:     limit,
+		UF:                     uf,
+		IBGECodes:              ibgeList,
+		Search:                 q,
+		Niches:                 niches,
+		MEEPPOnly:              meEPPOnly,
+		IncludeInexigibilidade: includeInexigibilidade,
+		Limit:                  limit,
 	})
 	elapsedMS := float64(time.Since(start).Microseconds()) / 1000.0
 	if err != nil {
@@ -197,17 +201,18 @@ func (s *Server) handleRegionalTenders(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, RegionalTendersResponse{
-		UF:             uf,
-		CodigoIBGE:     rawIBGE,
-		IBGECodes:      ibgeList,
-		Niches:         niches,
-		MEEPPOnly:      meEPPOnly,
-		Query:          q,
-		KPIs:           res.KPIs,
-		NicheBreakdown: res.NicheBreakdown,
-		Tenders:        res.Tenders,
-		TopCompetitors: res.TopCompetitors,
-		QueryMS:        elapsedMS,
+		UF:                     uf,
+		CodigoIBGE:             rawIBGE,
+		IBGECodes:              ibgeList,
+		Niches:                 niches,
+		MEEPPOnly:              meEPPOnly,
+		IncludeInexigibilidade: includeInexigibilidade,
+		Query:                  q,
+		KPIs:                   res.KPIs,
+		NicheBreakdown:         res.NicheBreakdown,
+		Tenders:                res.Tenders,
+		TopCompetitors:         res.TopCompetitors,
+		QueryMS:                elapsedMS,
 	})
 }
 
