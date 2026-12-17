@@ -264,6 +264,20 @@ func TestScoreCNAECompatibility(t *testing.T) {
 			wantCompatible: false,
 		},
 		{
+			name:           "lanchonete incompativel com revisao e manutencao automotiva",
+			cnae:           "Lanchonetes, casas de chá, de sucos e similares",
+			tenderObj:      spinObj,
+			wantScore:      -20,
+			wantCompatible: false,
+		},
+		{
+			name:           "jardinagem nao e bloqueada quando edital nao e automotivo",
+			cnae:           "Atividades de jardinagem e paisagismo",
+			tenderObj:      "Manutenção de gramados e corte de grama",
+			wantScore:      0,
+			wantCompatible: true,
+		},
+		{
 			name:           "neutro quando sem cnae ou objeto",
 			cnae:           "",
 			tenderObj:      spinObj,

@@ -69,6 +69,11 @@ func TestClassifyAllEightRealNiches(t *testing.T) {
 			want:   NicheFacilities,
 		},
 		{
+			name:   "facilities_jardinagem_com_combustiveis",
+			objeto: "Contratação pontual de serviços de jardinagem, na modalidade de manutenção de gramados, com corte de grama, incluindo fornecimento de mão de obra, ferramentas, equipamentos, combustíveis e insumos",
+			want:   NicheFacilities,
+		},
+		{
 			name:   "suprimentos_fallback",
 			objeto: "Aquisição de material de expediente, papelaria e mobiliário corporativo para setores administrativos",
 			want:   NicheSuprimentos,
