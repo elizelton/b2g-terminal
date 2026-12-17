@@ -28,6 +28,7 @@ import {
   RefreshCw,
   Save,
   Scale,
+  ShieldAlert,
   ShieldCheck,
   Trophy,
   Users,
@@ -51,6 +52,7 @@ import {
 import {
   b2gApi,
   type AuditFinding,
+  type CategorySignal,
   type CompetitorSummary,
   type DecisionStatus,
   type EditalAuditResult,
@@ -127,6 +129,53 @@ const RISK_BADGE_META: Record<
   ok: { label: "Localizado", variant: "positive" },
   attention: { label: "Atenção", variant: "warning" },
   unknown: { label: "Não citado", variant: "neutral" },
+};
+
+const CATEGORY_SIGNAL_PRIORITY: Record<CategorySignal["status"], number> = {
+  blocker: 0,
+  attention: 1,
+  ok: 2,
+  unknown: 3,
+};
+
+const CATEGORY_SIGNAL_META: Record<
+  CategorySignal["status"],
+  {
+    badgeLabel: string;
+    badgeVariant: "critical" | "warning" | "positive" | "neutral";
+    cardClass: string;
+    iconColorClass: string;
+    Icon: typeof ShieldAlert | null;
+  }
+> = {
+  blocker: {
+    badgeLabel: "Trava crítica",
+    badgeVariant: "critical",
+    cardClass: "border-critical/35 bg-critical/10",
+    iconColorClass: "text-critical",
+    Icon: ShieldAlert,
+  },
+  attention: {
+    badgeLabel: "Atenção",
+    badgeVariant: "warning",
+    cardClass: "border-warning/35 bg-warning/10",
+    iconColorClass: "text-warning",
+    Icon: AlertTriangle,
+  },
+  ok: {
+    badgeLabel: "OK",
+    badgeVariant: "positive",
+    cardClass: "border-positive/30 bg-positive/5",
+    iconColorClass: "text-positive",
+    Icon: CheckCircle2,
+  },
+  unknown: {
+    badgeLabel: "Não informado",
+    badgeVariant: "neutral",
+    cardClass: "border-border-default bg-surface/60",
+    iconColorClass: "text-text-muted",
+    Icon: null,
+  },
 };
 
 function resolveTopWinners(
@@ -256,6 +305,16 @@ function StructuredAuditSummary({
   const habilitacao = (structured.habilitacao_resumo ?? [])
     .map((item) => item.trim())
     .filter(Boolean);
+  const categoryLabel = structured.category_label?.trim() || "";
+  const categorySignals = structured.category_signals ?? [];
+  const sortedCategorySignals = [...categorySignals].sort(
+    (a, b) =>
+      (CATEGORY_SIGNAL_PRIORITY[a.status] ?? 3) -
+      (CATEGORY_SIGNAL_PRIORITY[b.status] ?? 3),
+  );
+  const hasConcreteCategorySignals = sortedCategorySignals.some(
+    (signal) => signal.status !== "unknown",
+  );
 
   const hasChips = Boolean(
     entrega ||
@@ -268,14 +327,17 @@ function StructuredAuditSummary({
       validadeProduto,
   );
 
-  if (
-    !objeto &&
-    !hasChips &&
-    !localEntregaEndereco &&
-    !pagamentoCondicao &&
-    alertas.length === 0 &&
-    habilitacao.length === 0
-  ) {
+  const hasAnyStructured = Boolean(
+    objeto ||
+      hasChips ||
+      localEntregaEndereco ||
+      pagamentoCondicao ||
+      alertas.length > 0 ||
+      habilitacao.length > 0 ||
+      categorySignals.length > 0,
+  );
+
+  if (!hasAnyStructured) {
     return null;
   }
 
@@ -357,6 +419,78 @@ function StructuredAuditSummary({
               </li>
             ))}
           </ul>
+        </div>
+      ) : null}
+
+      {sortedCategorySignals.length > 0 ? (
+        <div className="flex flex-col gap-2 border-t border-border-default/70 pt-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-text-muted">
+              Travas da categoria
+            </span>
+            {categoryLabel ? (
+              <Badge variant="neutral">{categoryLabel}</Badge>
+            ) : null}
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {sortedCategorySignals.map((signal, idx) => {
+              const meta =
+                CATEGORY_SIGNAL_META[signal.status] ?? CATEGORY_SIGNAL_META.unknown;
+              const Icon = meta.Icon;
+              const clauseText = signal.clause?.trim() || "";
+              const pageClauseLabel = signal.page
+                ? clauseText
+                  ? `p. ${signal.page} · ${clauseText}`
+                  : `p. ${signal.page}`
+                : clauseText;
+              const isDemoted =
+                hasConcreteCategorySignals && signal.status === "unknown";
+
+              return (
+                <div
+                  key={`${signal.key}-${idx}`}
+                  className={cn(
+                    "flex flex-col justify-between gap-1.5 rounded-md border px-2.5 py-2",
+                    meta.cardClass,
+                    isDemoted && "opacity-70",
+                  )}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex min-w-0 items-start gap-1.5">
+                      {Icon ? (
+                        <Icon
+                          size={13}
+                          strokeWidth={1.75}
+                          className={cn("mt-0.5 shrink-0", meta.iconColorClass)}
+                        />
+                      ) : null}
+                      <span className="text-[11px] font-medium leading-snug text-text-secondary">
+                        {signal.label}
+                      </span>
+                    </div>
+                    <Badge variant={meta.badgeVariant} className="shrink-0">
+                      {meta.badgeLabel}
+                    </Badge>
+                  </div>
+
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+                    <span className="text-[12px] font-semibold leading-snug text-text-primary">
+                      {signal.value?.trim() || "Não informado"}
+                    </span>
+                    {pageClauseLabel ? (
+                      <span
+                        className="max-w-full truncate font-mono-num text-[10px] text-text-muted"
+                        title={pageClauseLabel}
+                      >
+                        {pageClauseLabel}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       ) : null}
 

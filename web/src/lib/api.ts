@@ -164,6 +164,15 @@ export interface ExtractedEditalItem {
   valor_total?: number;
 }
 
+export interface CategorySignal {
+  key: string;
+  label: string;
+  value: string;
+  status: "ok" | "attention" | "blocker" | "unknown";
+  page?: number;
+  clause?: string;
+}
+
 export interface StructuredEditalSummary {
   objeto_resumido?: string;
   prazo_entrega_dias?: number | null;
@@ -180,6 +189,9 @@ export interface StructuredEditalSummary {
   habilitacao_resumo?: string[];
   alertas_criticos?: string[];
   extracted_items?: ExtractedEditalItem[];
+  category_slug?: string;
+  category_label?: string;
+  category_signals?: CategorySignal[];
 }
 
 export interface EditalAuditResult {

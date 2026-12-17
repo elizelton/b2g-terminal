@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/elizelton/b2g-terminal/internal/taxonomy"
 )
 
 func TestEnrichAuditWithLLM_SuccessAndMarkdownFence(t *testing.T) {
@@ -695,5 +697,270 @@ func TestSelectRelevantPagesForLLM_RealHeadingAndPriorityBudget(t *testing.T) {
 	}
 	if strings.Contains(got, "     muitos    espacos") {
 		t.Fatalf("esperado espacos horizontais compactados no recorte")
+	}
+}
+
+func TestCategorySignalSpecs_CoversAllCanonicalNichesAndPromptInjection(t *testing.T) {
+	allSlugs := taxonomy.AllSlugs()
+	if len(allSlugs) != 8 {
+		t.Fatalf("esperado 8 nichos canonicos, obtido %d", len(allSlugs))
+	}
+	for _, slug := range allSlugs {
+		specs, ok := categorySignalSpecs[slug]
+		if !ok || len(specs) < 3 {
+			t.Fatalf("categorySignalSpecs ausente ou insuficiente para nicho %q: %+v", slug, specs)
+		}
+	}
+
+	cases := []struct {
+		name         string
+		categorySlug string
+		pages        []string
+		wantSlug     string
+		wantKeys     []string
+	}{
+		{
+			name:         "frota_logistica_explicita",
+			categorySlug: taxonomy.NicheFrotaLogistica,
+			pages:        []string{"PREGAO ELETRONICO 01/2026 - Manutencao de veiculos da frota municipal."},
+			wantSlug:     taxonomy.NicheFrotaLogistica,
+			wantKeys:     []string{"raio_oficina", "pecas_genuinas", "tabela_referencia", "guincho_reboque"},
+		},
+		{
+			name:         "saude_explicita",
+			categorySlug: taxonomy.NicheSaude,
+			pages:        []string{"PREGAO ELETRONICO 02/2026 - Aquisicao de medicamentos e insumos hospitalares."},
+			wantSlug:     taxonomy.NicheSaude,
+			wantKeys:     []string{"registro_anvisa", "validade_minima_entrega", "afe_alvara_sanitario", "cadeia_fria"},
+		},
+		{
+			name:         "inferencia_automatica_pagina_1_mais_tr",
+			categorySlug: "",
+			pages: []string{
+				"PREGAO ELETRONICO 03/2026 - EDITAL DE LICITACAO.",
+				"DISPOSICOES GERAIS.",
+				"ANEXO I - TERMO DE REFERENCIA\nContratacao de oficina mecanica para manutencao preventiva e corretiva de veiculos pesados e retroescavadeira da frota.",
+			},
+			wantSlug: taxonomy.NicheFrotaLogistica,
+			wantKeys: []string{"raio_oficina", "pecas_genuinas"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var capturedUserPrompt string
+			llmSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req chatCompletionReq
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					t.Fatalf("decode body: %v", err)
+				}
+				if len(req.Messages) >= 2 {
+					capturedUserPrompt = req.Messages[1].Content
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"choices": []map[string]any{
+						{"message": map[string]any{"content": `{"structured":{"objeto_resumido":"Teste"},"findings":{}}`}},
+					},
+				})
+			}))
+			defer llmSrv.Close()
+
+			base := AuditEditalPages(tc.pages)
+			cfg := &LLMConfig{BaseURL: llmSrv.URL, APIKey: "sk-test", Model: "deepseek/deepseek-chat"}
+			if err := EnrichAuditWithLLMForCategory(context.Background(), cfg, &base, tc.pages, tc.categorySlug); err != nil {
+				t.Fatalf("EnrichAuditWithLLMForCategory erro: %v", err)
+			}
+
+			if !strings.Contains(capturedUserPrompt, tc.wantSlug) {
+				t.Errorf("esperado slug %q no prompt do usuario:\n%s", tc.wantSlug, capturedUserPrompt)
+			}
+			for _, key := range tc.wantKeys {
+				if !strings.Contains(capturedUserPrompt, key) {
+					t.Errorf("esperada chave %q no prompt do usuario para %s:\n%s", key, tc.wantSlug, capturedUserPrompt)
+				}
+			}
+			if base.Structured == nil || base.Structured.CategorySlug != tc.wantSlug {
+				t.Fatalf("CategorySlug inesperado: %+v", base.Structured)
+			}
+			if base.Structured.CategoryLabel != taxonomy.LabelFor(tc.wantSlug) {
+				t.Errorf("CategoryLabel esperado %q, obtido %q", taxonomy.LabelFor(tc.wantSlug), base.Structured.CategoryLabel)
+			}
+		})
+	}
+}
+
+func TestEnrichAuditWithLLMForCategory_CategorySignalsSanitization(t *testing.T) {
+	longClause := strings.Repeat("X", 95)
+	llmSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		payload := map[string]any{
+			"structured": map[string]any{
+				"objeto_resumido": "Manutencao de frota municipal",
+				"category_signals": []map[string]any{
+					{
+						"key":    "raio_oficina",
+						"label":  "Raio máximo da oficina / distância",
+						"value":  "Oficina situada a no maximo 30 km da sede",
+						"status": "BLOCKER",
+						"page":   4,
+						"clause": longClause,
+					},
+					{
+						"key":    "pecas_genuinas",
+						"label":  "Exigência de peças genuínas/originais",
+						"value":  "Pecas originais ou genuinas de primeira linha",
+						"status": "attention",
+						"page":   5,
+						"clause": "TR - 4.2",
+					},
+					{
+						"key":    "tabela_referencia",
+						"label":  "Tabela de referência (Audatex/Cilia/Tempária)",
+						"value":  "Sistema Audatex / Cilia",
+						"status": "ok",
+						"page":   6,
+						"clause": "TR - 5.1",
+					},
+					{
+						"key":    "sem_label",
+						"label":  "   ",
+						"value":  "Deve ser removido",
+						"status": "ok",
+						"page":   2,
+					},
+					{
+						"key":    "sem_value",
+						"label":  "Deve ser removido",
+						"value":  "",
+						"status": "ok",
+						"page":   2,
+					},
+					{
+						"key":    "guincho_reboque",
+						"label":  "Guincho / reboque incluso",
+						"value":  "Nao especificado",
+						"status": "status_invalido_xyz",
+						"page":   -3,
+						"clause": "",
+					},
+					{
+						"key":    "extra_5",
+						"label":  "Sinal Extra 5",
+						"value":  "Valor 5",
+						"status": "ok",
+						"page":   7,
+					},
+					{
+						"key":    "extra_6",
+						"label":  "Sinal Extra 6",
+						"value":  "Valor 6",
+						"status": "attention",
+						"page":   8,
+					},
+					{
+						"key":    "extra_7_descartado",
+						"label":  "Sinal Extra 7",
+						"value":  "Deve ser truncado pelo limite de 6",
+						"status": "ok",
+						"page":   9,
+					},
+				},
+			},
+			"findings": map[string]any{},
+		}
+		raw, _ := json.Marshal(payload)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{
+				{"message": map[string]any{"content": string(raw)}},
+			},
+		})
+	}))
+	defer llmSrv.Close()
+
+	pages := []string{"PREGAO ELETRONICO - Manutencao de frota de veiculos."}
+	base := AuditEditalPages(pages)
+	cfg := &LLMConfig{BaseURL: llmSrv.URL, APIKey: "sk-test", Model: "deepseek/deepseek-chat"}
+
+	if err := EnrichAuditWithLLMForCategory(context.Background(), cfg, &base, pages, taxonomy.NicheFrotaLogistica); err != nil {
+		t.Fatalf("EnrichAuditWithLLMForCategory erro: %v", err)
+	}
+
+	if base.Structured == nil {
+		t.Fatalf("structured nao deveria ser nil")
+	}
+	if base.Structured.CategorySlug != taxonomy.NicheFrotaLogistica {
+		t.Errorf("CategorySlug esperado %q, obtido %q", taxonomy.NicheFrotaLogistica, base.Structured.CategorySlug)
+	}
+	if base.Structured.CategoryLabel != taxonomy.LabelFor(taxonomy.NicheFrotaLogistica) {
+		t.Errorf("CategoryLabel esperado %q, obtido %q", taxonomy.LabelFor(taxonomy.NicheFrotaLogistica), base.Structured.CategoryLabel)
+	}
+
+	got := base.Structured.CategorySignals
+	if len(got) != 6 {
+		t.Fatalf("esperado exatamente 6 sinais apos filtro e limite, obtido %d: %+v", len(got), got)
+	}
+
+	if got[0].Key != "raio_oficina" || got[0].Status != "blocker" || got[0].Page != 4 || len([]rune(got[0].Clause)) != 80 {
+		t.Errorf("sinal 0 sanitizado incorretamente: %+v", got[0])
+	}
+	if got[1].Key != "pecas_genuinas" || got[1].Status != "attention" || got[1].Page != 5 || got[1].Clause != "TR - 4.2" {
+		t.Errorf("sinal 1 sanitizado incorretamente: %+v", got[1])
+	}
+	if got[2].Key != "tabela_referencia" || got[2].Status != "ok" || got[2].Page != 6 {
+		t.Errorf("sinal 2 sanitizado incorretamente: %+v", got[2])
+	}
+	if got[3].Key != "guincho_reboque" || got[3].Status != "unknown" || got[3].Page != 0 {
+		t.Errorf("sinal 3 (status invalido -> unknown, page negativa -> 0) incorreto: %+v", got[3])
+	}
+	if got[5].Key != "extra_6" {
+		t.Errorf("esperado sexto sinal extra_6 antes do corte, obtido %+v", got[5])
+	}
+}
+
+func TestDownloadAndAuditEditalWithOptions_AutoInferAndExplicitCategory(t *testing.T) {
+	pdfBytes := buildMinimalTestPDF("PREGAO ELETRONICO 12/2026 - Aquisicao de medicamentos hospitalares e OPME. Registro ANVISA obrigatorio.")
+
+	pncpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/orgaos/76175884000187/compras/2026/77/arquivos":
+			_ = json.NewEncoder(w).Encode([]ArquivoRaw{
+				{TipoDocumentoID: 4, TipoDocumentoNome: "Termo de Referência", Titulo: "TR.pdf", URL: "/files/tr.pdf"},
+			})
+		case "/files/tr.pdf":
+			w.Header().Set("Content-Type", "application/pdf")
+			_, _ = w.Write(pdfBytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer pncpSrv.Close()
+
+	var capturedPrompts []string
+	llmSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req chatCompletionReq
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if len(req.Messages) >= 2 {
+			capturedPrompts = append(capturedPrompts, req.Messages[1].Content)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{
+				{"message": map[string]any{"content": `{"structured":{"objeto_resumido":"Medicamentos","category_signals":[{"key":"registro_anvisa","label":"Registro ANVISA / MS","value":"Obrigatorio","status":"attention","page":1,"clause":"TR - 1.1"}]},"findings":{}}`}},
+			},
+		})
+	}))
+	defer llmSrv.Close()
+
+	client := NewClient(WithBaseURL(pncpSrv.URL), WithRateLimit(50, 50))
+	cfg := &LLMConfig{BaseURL: llmSrv.URL, APIKey: "sk-ok", Model: "deepseek/deepseek-chat"}
+
+	// Sem categoria explicita -> deve inferir "saude" a partir do texto do PDF.
+	res, err := DownloadAndAuditEditalWithOptions(context.Background(), client, cfg, "76175884000187-1-000077/2026", "")
+	if err != nil {
+		t.Fatalf("erro inesperado: %v", err)
+	}
+	if res.Structured == nil || res.Structured.CategorySlug != taxonomy.NicheSaude {
+		t.Fatalf("esperado CategorySlug=%q via inferencia do PDF, obtido %+v", taxonomy.NicheSaude, res.Structured)
+	}
+	if len(capturedPrompts) != 1 || !strings.Contains(capturedPrompts[0], "registro_anvisa") {
+		t.Fatalf("esperado registro_anvisa no prompt inferido: %+v", capturedPrompts)
 	}
 }
