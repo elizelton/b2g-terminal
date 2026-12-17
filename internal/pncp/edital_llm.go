@@ -70,42 +70,68 @@ func effectiveLLMModel(cfg *LLMConfig) string {
 	return defaultLLMModel
 }
 
-const editalLLMSystemPrompt = `Voce e um analista especialista em licitacoes publicas brasileiras (Lei 14.133/2021, Pregao Eletronico e Termo de Referencia).
-Analise as paginas fornecidas do edital/TR (marcadas com "=== PAGINA N ===") e extraia EXCLUSIVAMENTE fatos presentes no texto.
+const editalLLMSystemPrompt = `Voce e um analista especialista em licitacoes publicas brasileiras (Lei 14.133/2021, Pregao Eletronico, Termo de Referencia e Minuta de Contrato).
+Analise as paginas fornecidas do edital/TR (marcadas com "=== PAGINA N ===" e eventuais "[CONTINUACAO PAGINA N (overlap)]") e extraia EXCLUSIVAMENTE fatos explicitos no texto.
 Responda APENAS com um objeto JSON valido (sem texto fora do JSON) seguindo exatamente este schema:
 {
   "structured": {
     "objeto_resumido": "resumo objetivo em 1 frase do objeto licitado",
     "prazo_entrega_dias": 15,
     "prazo_entrega_tipo": "dias_uteis | dias_corridos | imediato | outro",
+    "local_entrega_endereco": "Rua/Av, numero, bairro, cidade/UF, CEP e horario de recebimento ou null",
     "frete_modalidade": "CIF | FOB | local | nao_informado",
     "amostra_exigida": false,
     "atestado_tecnico_exigido": true,
     "prazo_pagamento_dias": 30,
+    "pagamento_condicao": "regras/meio de pagamento (deposito/ordem bancaria, retencoes, NF com erro) ou null",
     "garantia_meses": 12,
+    "validade_produto": "prazo/percentual de validade do produto se perecivel/aplicavel ou null",
+    "validade_proposta_dias": 60,
     "habilitacao_resumo": ["item objetivo de habilitacao"],
-    "alertas_criticos": ["risco ou exigencia restritiva relevante"]
+    "alertas_criticos": ["risco ou exigencia restritiva relevante"],
+    "extracted_items": [
+      {
+        "numero_item": 1,
+        "descricao": "Descricao completa do item conforme tabela/lista do TR",
+        "unidade_medida": "UN",
+        "quantidade": 10,
+        "valor_unitario": 25.50,
+        "valor_total": 255.00
+      }
+    ]
   },
   "findings": {
     "prazo_entrega": {
       "found": true,
       "page": 2,
-      "highlight": "15 dias uteis",
+      "clause": "Item/Clausula (ex: Anexo I - 4.2, Clausula 6.1)",
+      "highlight": "15 dias uteis apos recebimento da Nota de Empenho",
       "snippet": "trecho literal curto (<= 240 chars)",
       "risk_level": "ok"
     },
-    "local_entrega": { "found": false, "page": 0, "highlight": "", "snippet": "", "risk_level": "unknown" },
-    "amostra": { "found": true, "page": 4, "highlight": "Nao exige amostra", "snippet": "...", "risk_level": "ok" },
-    "atestado_tecnico": { "found": true, "page": 5, "highlight": "...", "snippet": "...", "risk_level": "attention" },
-    "prazo_pagamento": { "found": true, "page": 6, "highlight": "...", "snippet": "...", "risk_level": "ok" },
-    "garantia": { "found": true, "page": 7, "highlight": "...", "snippet": "...", "risk_level": "ok" }
+    "local_entrega": { "found": false, "page": 0, "clause": "", "highlight": "Nao especificado", "snippet": "", "risk_level": "unknown" },
+    "amostra": { "found": true, "page": 4, "clause": "Anexo I - 5.1", "highlight": "Nao exige amostra", "snippet": "...", "risk_level": "ok" },
+    "atestado_tecnico": { "found": true, "page": 5, "clause": "Edital - 9.4", "highlight": "...", "snippet": "...", "risk_level": "attention" },
+    "prazo_pagamento": { "found": true, "page": 6, "clause": "Clausula 7.1", "highlight": "...", "snippet": "...", "risk_level": "ok" },
+    "garantia": { "found": true, "page": 7, "clause": "Anexo I - 8.2", "highlight": "...", "snippet": "...", "risk_level": "ok" }
   }
 }
 
-Regras estritas:
-- Use null nos campos numericos/booleanos de "structured" quando nao constarem no texto.
+Regras rigorosas:
+- ZERO INFERENCIA: extraia apenas fatos explicitamente escritos no texto. Quando ausente, use null nos campos estruturados (ou [] em listas) e "Nao especificado" no highlight se found=false.
+- PROIBIDO RETORNAR APENAS TITULOS: sempre inclua o conteudo concreto do item/subitem (inclusive linhas imediatamente abaixo do titulo) com numeros, unidades, endereco completo ou regra literal.
+- IGNORE BOILERPLATE: nao considere mencoes hipoteticas em "Infracoes e Sancoes", "Disposicoes Gerais" ou "Criterios de Julgamento" (ex.: "caso sejam solicitadas amostras" ou "quando solicitado, aceitar da matriz ou filial"). Exigencias so valem quando constam em Habilitacao, Proposta, Termo de Referencia (Anexo I) ou Minuta do Contrato.
+- PRIORIZE ANEXOS OPERACIONAIS: busque dados reais prioritariamente no Termo de Referencia / Anexo I e na Minuta do Contrato.
+- DISTINCOES OBRIGATORIAS:
+  1. Prazo de Entrega: prazo em dias/horas apos Nota de Empenho ou Ordem de Compra/Fornecimento. NAO confundir com prazo de vigencia/execucao do contrato (ex.: 12 meses); se so houver vigencia contratual no texto, informar explicitamente no highlight (ex.: "Apenas vigencia contratual de 12 meses; prazo de entrega nao especificado").
+  2. Local de Entrega / Frete: extrair endereco completo em "local_entrega_endereco" (rua, numero, bairro, cidade, CEP, horario) e quem paga frete/carga/descarga em "frete_modalidade" e no highlight.
+  3. Amostra: so marcar "amostra_exigida": true e "risk_level": "attention" se houver obrigacao expressa com itens/prazos/local; mencao hipotetica em sancoes => "amostra_exigida": false ou null e "risk_level": "ok" ou "unknown".
+  4. Atestado Tecnico: so marcar "atestado_tecnico_exigido": true e "risk_level": "attention" se houver pedido explicito na Habilitacao ou TR; mencoes genericas de matriz/filial => false.
+  5. Prazo e Condicao de Pagamento: prazo exato em "prazo_pagamento_dias" + marco inicial no highlight (ex.: "30 dias apos atesto da NF") + regras/meio em "pagamento_condicao" (deposito, ordem bancaria, retencoes, NF com erro).
+  6. Garantia vs Validade: separar "garantia_meses" (garantia do objeto/produto), "validade_produto" (se perecivel/aplicavel) e "validade_proposta_dias" (ex.: 60 dias). NUNCA colocar validade da proposta como garantia do objeto.
+  7. Itens da Licitacao ("extracted_items" dentro de "structured"): se houver tabela ou lista clara de itens no Termo de Referencia/Anexo I, extrair ate 40 itens com "numero_item", "descricao", "unidade_medida", "quantidade", "valor_unitario", "valor_total". Se nao houver lista de itens no texto, retornar [] (NUNCA inventar itens).
+- Cada finding deve incluir "clause": "Item/Clausula (ex: Anexo I - 4.2, Clausula 6.1)" (vazio se nao encontrado).
 - Distinga negacoes explicitas (ex.: "Nao sera exigida amostra" -> found=true, amostra_exigida=false, highlight="Nao exige amostra", risk_level="ok").
-- Se amostra ou atestado tecnico for exigido, use risk_level="attention".
 - Em "page", informe o numero exato da pagina "=== PAGINA N ===" onde a clausula aparece (0 se nao encontrado).
 - Em "snippet", copie trecho literal curto do documento com no maximo 240 caracteres.
 - Valores validos de risk_level: "ok", "attention", "unknown".`
@@ -139,6 +165,7 @@ type llmFindingItem struct {
 	Key       string `json:"key"`
 	Found     bool   `json:"found"`
 	Page      int    `json:"page"`
+	Clause    string `json:"clause"`
 	Highlight string `json:"highlight"`
 	Snippet   string `json:"snippet"`
 	RiskLevel string `json:"risk_level"`
@@ -153,7 +180,7 @@ func EnrichAuditWithLLM(ctx context.Context, cfg *LLMConfig, base *EditalAuditRe
 		return errors.New("resultado base nulo")
 	}
 
-	excerpt := SelectRelevantPagesForLLM(pages, 10, 28000)
+	excerpt := SelectRelevantPagesForLLM(pages, 18, 48000)
 	if strings.TrimSpace(excerpt) == "" {
 		return errors.New("nenhum texto disponivel para analise LLM")
 	}
@@ -239,6 +266,7 @@ func EnrichAuditWithLLM(ctx context.Context, cfg *LLMConfig, base *EditalAuditRe
 
 	mergeLLMFindings(base, parsedFindings)
 	if parsed.Structured != nil {
+		sanitizeStructuredSummary(parsed.Structured)
 		base.Structured = parsed.Structured
 	}
 	if base.FoundCount > 0 {
@@ -352,6 +380,7 @@ func mergeLLMFindings(base *EditalAuditResult, llmMap map[string]llmFindingItem)
 			} else if !llmItem.Found {
 				cur.Page = 0
 			}
+			cur.Clause = truncateClause80(strings.TrimSpace(llmItem.Clause))
 			cur.Highlight = strings.TrimSpace(llmItem.Highlight)
 			cur.Snippet = truncateSnippet240(strings.TrimSpace(llmItem.Snippet))
 			cur.RiskLevel = sanitizeRiskLevel(llmItem.RiskLevel, llmItem.Found)
@@ -397,4 +426,56 @@ func truncateSnippet240(s string) string {
 		return s
 	}
 	return strings.TrimSpace(string(r[:237])) + "..."
+}
+
+func truncateClause80(s string) string {
+	if s == "" {
+		return ""
+	}
+	r := []rune(s)
+	if len(r) <= 80 {
+		return s
+	}
+	return strings.TrimSpace(string(r[:80]))
+}
+
+func sanitizeStructuredSummary(s *StructuredEditalSummary) {
+	if s == nil {
+		return
+	}
+	s.ObjetoResumido = strings.TrimSpace(s.ObjetoResumido)
+	s.LocalEntregaEndereco = strings.TrimSpace(s.LocalEntregaEndereco)
+	s.PagamentoCondicao = strings.TrimSpace(s.PagamentoCondicao)
+	s.ValidadeProduto = strings.TrimSpace(s.ValidadeProduto)
+
+	if len(s.ExtractedItems) == 0 {
+		return
+	}
+	sanitized := make([]ExtractedItem, 0, min(len(s.ExtractedItems), 50))
+	for _, item := range s.ExtractedItems {
+		if len(sanitized) >= 50 {
+			break
+		}
+		desc := strings.TrimSpace(item.Descricao)
+		if desc == "" {
+			continue
+		}
+		num := item.NumeroItem
+		if num <= 0 {
+			num = len(sanitized) + 1
+		}
+		valTotal := item.ValorTotal
+		if valTotal == 0 && item.Quantidade > 0 && item.ValorUnitario > 0 {
+			valTotal = item.Quantidade * item.ValorUnitario
+		}
+		sanitized = append(sanitized, ExtractedItem{
+			NumeroItem:    num,
+			Descricao:     desc,
+			UnidadeMedida: strings.TrimSpace(item.UnidadeMedida),
+			Quantidade:    item.Quantidade,
+			ValorUnitario: item.ValorUnitario,
+			ValorTotal:    valTotal,
+		})
+	}
+	s.ExtractedItems = sanitized
 }

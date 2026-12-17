@@ -149,9 +149,19 @@ export interface AuditFinding {
   label: string;
   found: boolean;
   page?: number;
+  clause?: string;
   highlight?: string;
   snippet?: string;
   risk_level: "ok" | "attention" | "unknown";
+}
+
+export interface ExtractedEditalItem {
+  numero_item: number;
+  descricao: string;
+  unidade_medida?: string;
+  quantidade?: number;
+  valor_unitario?: number;
+  valor_total?: number;
 }
 
 export interface StructuredEditalSummary {
@@ -159,12 +169,17 @@ export interface StructuredEditalSummary {
   prazo_entrega_dias?: number | null;
   prazo_entrega_tipo?: string;
   frete_modalidade?: string;
+  local_entrega_endereco?: string;
   amostra_exigida?: boolean | null;
   atestado_tecnico_exigido?: boolean | null;
   prazo_pagamento_dias?: number | null;
+  pagamento_condicao?: string;
   garantia_meses?: number | null;
+  validade_produto?: string;
+  validade_proposta_dias?: number | null;
   habilitacao_resumo?: string[];
   alertas_criticos?: string[];
+  extracted_items?: ExtractedEditalItem[];
 }
 
 export interface EditalAuditResult {
@@ -183,6 +198,7 @@ export interface EditalAuditResult {
   extraction_engine?: string;
   llm_model?: string;
   structured?: StructuredEditalSummary | null;
+  items_populated?: number;
 }
 
 export interface TopItemRankingRow {

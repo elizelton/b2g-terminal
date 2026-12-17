@@ -42,23 +42,39 @@ type AuditFinding struct {
 	Label     string `json:"label"`
 	Found     bool   `json:"found"`
 	Page      int    `json:"page,omitempty"`
+	Clause    string `json:"clause,omitempty"`
 	Highlight string `json:"highlight,omitempty"`
 	Snippet   string `json:"snippet,omitempty"`
 	RiskLevel string `json:"risk_level"` // "ok" | "attention" | "unknown"
 }
 
+// ExtractedItem representa um item de licitacao extraido do Termo de Referencia/Anexo I via LLM.
+type ExtractedItem struct {
+	NumeroItem    int     `json:"numero_item"`
+	Descricao     string  `json:"descricao"`
+	UnidadeMedida string  `json:"unidade_medida,omitempty"`
+	Quantidade    float64 `json:"quantidade,omitempty"`
+	ValorUnitario float64 `json:"valor_unitario,omitempty"`
+	ValorTotal    float64 `json:"valor_total,omitempty"`
+}
+
 // StructuredEditalSummary consolida os dados estruturados extraidos do edital/TR via LLM.
 type StructuredEditalSummary struct {
-	ObjetoResumido         string   `json:"objeto_resumido,omitempty"`
-	PrazoEntregaDias       *int     `json:"prazo_entrega_dias,omitempty"`
-	PrazoEntregaTipo       string   `json:"prazo_entrega_tipo,omitempty"` // "dias_uteis" | "dias_corridos" | "imediato" | "outro"
-	FreteModalidade        string   `json:"frete_modalidade,omitempty"`   // "CIF" | "FOB" | "local" | "nao_informado"
-	AmostraExigida         *bool    `json:"amostra_exigida,omitempty"`
-	AtestadoTecnicoExigido *bool    `json:"atestado_tecnico_exigido,omitempty"`
-	PrazoPagamentoDias     *int     `json:"prazo_pagamento_dias,omitempty"`
-	GarantiaMeses          *int     `json:"garantia_meses,omitempty"`
-	HabilitacaoResumo      []string `json:"habilitacao_resumo,omitempty"`
-	AlertasCriticos        []string `json:"alertas_criticos,omitempty"`
+	ObjetoResumido         string          `json:"objeto_resumido,omitempty"`
+	PrazoEntregaDias       *int            `json:"prazo_entrega_dias,omitempty"`
+	PrazoEntregaTipo       string          `json:"prazo_entrega_tipo,omitempty"` // "dias_uteis" | "dias_corridos" | "imediato" | "outro"
+	LocalEntregaEndereco   string          `json:"local_entrega_endereco,omitempty"`
+	FreteModalidade        string          `json:"frete_modalidade,omitempty"` // "CIF" | "FOB" | "local" | "nao_informado"
+	AmostraExigida         *bool           `json:"amostra_exigida,omitempty"`
+	AtestadoTecnicoExigido *bool           `json:"atestado_tecnico_exigido,omitempty"`
+	PrazoPagamentoDias     *int            `json:"prazo_pagamento_dias,omitempty"`
+	PagamentoCondicao      string          `json:"pagamento_condicao,omitempty"`
+	GarantiaMeses          *int            `json:"garantia_meses,omitempty"`
+	ValidadeProduto        string          `json:"validade_produto,omitempty"`
+	ValidadePropostaDias   *int            `json:"validade_proposta_dias,omitempty"`
+	HabilitacaoResumo      []string        `json:"habilitacao_resumo,omitempty"`
+	AlertasCriticos        []string        `json:"alertas_criticos,omitempty"`
+	ExtractedItems         []ExtractedItem `json:"extracted_items,omitempty"`
 }
 
 // EditalAuditResult consolida o resultado da auditoria automatica de um edital no PNCP.
@@ -71,6 +87,7 @@ type EditalAuditResult struct {
 	TotalPages         int                      `json:"total_pages"`
 	HasTRContent       bool                     `json:"has_tr_content"`
 	FoundCount         int                      `json:"found_count"`
+	ItemsPopulated     int                      `json:"items_populated,omitempty"`
 	Notice             string                   `json:"notice,omitempty"`
 	ExtractionEngine   string                   `json:"extraction_engine,omitempty"`
 	LLMModel           string                   `json:"llm_model,omitempty"`
@@ -628,136 +645,334 @@ func hasSufficientTextForLLM(pages []string) bool {
 }
 
 type scoredPage struct {
-	pageNum int
-	text    string
-	score   int
+	idx   int
+	score int
 }
 
-var llmPageKeywords = []struct {
-	term   string
-	weight int
-}{
-	{"termo de referencia", 30},
-	{"anexo i", 25},
-	{"anexo 1", 25},
-	{"habilitacao", 22},
-	{"qualificacao tecnica", 25},
-	{"prazo de entrega", 22},
-	{"prazo para entrega", 22},
-	{"prazo maximo de entrega", 22},
-	{"local de entrega", 22},
-	{"locais de entrega", 22},
-	{"endereco de entrega", 20},
-	{"almoxarifado", 18},
-	{"frete", 15},
-	{"cif", 12},
-	{"fob", 12},
-	{"amostra", 20},
-	{"prova de conceito", 18},
-	{"atestado", 20},
-	{"capacidade tecnica", 22},
-	{"prazo de pagamento", 20},
-	{"condicoes de pagamento", 18},
-	{"pagamento", 12},
-	{"garantia", 18},
-	{"validade", 15},
-	{"objeto", 8},
+var (
+	anexoIStartRe = regexp.MustCompile(`\banexo\s*(?:i|1)\b`)
+
+	llmPageKeywords = []struct {
+		term   string
+		weight int
+	}{
+		{"prazo de entrega", 22},
+		{"prazo para entrega", 22},
+		{"prazo entrega", 22},
+		{"prazo maximo de entrega", 22},
+		{"local de entrega", 22},
+		{"locais de entrega", 22},
+		{"local entrega", 22},
+		{"endereco de entrega", 20},
+		{"endereco", 15},
+		{"almoxarifado", 18},
+		{"frete", 15},
+		{"cif", 12},
+		{"fob", 12},
+		{"amostra", 20},
+		{"prova de conceito", 18},
+		{"atestado", 20},
+		{"capacidade tecnica", 22},
+		{"prazo de pagamento", 20},
+		{"condicoes de pagamento", 18},
+		{"pagamento", 14},
+		{"garantia", 18},
+		{"validade", 15},
+		{"tabela de itens", 22},
+		{"relacao de itens", 20},
+		{"planilha de itens", 20},
+		{"valor unitario", 15},
+		{"valor total", 12},
+		{"objeto", 8},
+	}
+
+	llmBoilerplatePenalties = []string{
+		"infracoes e sancoes",
+		"sancoes administrativas",
+		"disposicoes gerais",
+		"impugnacao",
+		"recursos administrativos",
+		"dos recursos",
+	}
+)
+
+func foldNonTOCLines(raw string) string {
+	normalized := strings.ReplaceAll(raw, "\r\n", "\n")
+	lines := strings.Split(normalized, "\n")
+	kept := make([]string, 0, len(lines))
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || tocDotsRe.MatchString(trimmed) {
+			continue
+		}
+		kept = append(kept, trimmed)
+	}
+	return foldASCII(strings.Join(kept, " "))
 }
 
-// SelectRelevantPagesForLLM pontua e seleciona as paginas mais relevantes do edital/TR dentro do limite de paginas e caracteres.
+func isTRSectionStart(nonTOCFold string) bool {
+	if nonTOCFold == "" {
+		return false
+	}
+	if anexoIStartRe.MatchString(nonTOCFold) {
+		return true
+	}
+	for _, term := range []string{
+		"termo de referencia",
+		"especificacao do objeto",
+		"relacao de itens",
+		"planilha de itens",
+		"planilha orcamentaria",
+	} {
+		if strings.Contains(nonTOCFold, term) {
+			return true
+		}
+	}
+	return false
+}
+
+func isMinutaSectionStart(nonTOCFold string) bool {
+	if nonTOCFold == "" {
+		return false
+	}
+	for _, term := range []string{
+		"minuta de contrato",
+		"minuta do contrato",
+		"clausula primeira",
+		"clausula segunda",
+		"clausula terceira",
+	} {
+		if strings.Contains(nonTOCFold, term) {
+			return true
+		}
+	}
+	return false
+}
+
+func isHabilitacaoSectionStart(nonTOCFold string) bool {
+	if nonTOCFold == "" {
+		return false
+	}
+	for _, term := range []string{
+		"da habilitacao",
+		"habilitacao tecnica",
+		"qualificacao tecnica",
+		"documentos de habilitacao",
+	} {
+		if strings.Contains(nonTOCFold, term) {
+			return true
+		}
+	}
+	return false
+}
+
+func isEditalCoverPreamble(nonTOCFold string) bool {
+	if strings.HasPrefix(nonTOCFold, "termo de referencia") || strings.HasPrefix(nonTOCFold, "anexo i") {
+		return false
+	}
+	return strings.Contains(nonTOCFold, "pregao") ||
+		strings.Contains(nonTOCFold, "concorrencia") ||
+		strings.Contains(nonTOCFold, "edital") ||
+		strings.Contains(nonTOCFold, "aviso de licitacao")
+}
+
+func findSectionStart(nonTOCFolded []string, matcher func(string) bool) int {
+	firstMatch := -1
+	for i, txt := range nonTOCFolded {
+		if txt == "" || !matcher(txt) {
+			continue
+		}
+		if firstMatch == -1 {
+			firstMatch = i
+			// Se a pagina 1 (indice 0) apenas menciona o termo no preambulo do edital,
+			// continua procurando o inicio real da secao nas paginas seguintes.
+			if i == 0 && isEditalCoverPreamble(txt) {
+				continue
+			}
+			return i
+		}
+		return i
+	}
+	return firstMatch
+}
+
+// SelectRelevantPagesForLLM seleciona paginas orientadas a secoes operacionais com janela continua e overlap.
 func SelectRelevantPagesForLLM(pages []string, maxPages int, maxChars int) string {
 	if maxPages <= 0 {
-		maxPages = 10
+		maxPages = 18
 	}
 	if maxChars <= 0 {
-		maxChars = 28000
+		maxChars = 48000
 	}
 	if len(pages) == 0 {
 		return ""
 	}
 
-	candidates := make([]scoredPage, 0, len(pages))
+	trimmed := make([]string, len(pages))
+	folded := make([]string, len(pages))
+	nonTOCFolded := make([]string, len(pages))
+	hasContent := false
+
 	for i, raw := range pages {
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" {
+		t := strings.TrimSpace(raw)
+		if t == "" {
 			continue
 		}
-		folded := foldASCII(trimmed)
-		score := 0
-		for _, kw := range llmPageKeywords {
-			if strings.Contains(folded, kw.term) {
-				score += kw.weight
-			}
-		}
-		if tocDotsRe.MatchString(trimmed) {
-			score -= 15
-		}
-		if nonSpace := countNonSpaceChars(trimmed); nonSpace >= 200 {
-			score += 5
-		}
-		candidates = append(candidates, scoredPage{
-			pageNum: i + 1,
-			text:    trimmed,
-			score:   score,
-		})
+		hasContent = true
+		trimmed[i] = t
+		folded[i] = foldASCII(t)
+		nonTOCFolded[i] = foldNonTOCLines(t)
 	}
-	if len(candidates) == 0 {
+	if !hasContent {
 		return ""
 	}
 
-	var selected []scoredPage
-	selectedSet := make(map[int]bool, maxPages)
+	selected := make([]bool, len(pages))
+	inSectionWindow := make([]bool, len(pages))
+	selectedCount := 0
 
-	// Sempre inclui a pagina 1 (cabecalho/objeto) se nao vazia.
-	if candidates[0].pageNum == 1 {
-		selected = append(selected, candidates[0])
-		selectedSet[1] = true
-	}
-
-	rest := make([]scoredPage, 0, len(candidates))
-	for _, c := range candidates {
-		if !selectedSet[c.pageNum] {
-			rest = append(rest, c)
+	markWindow := func(startIdx, windowLen int) {
+		if startIdx < 0 {
+			return
+		}
+		for offset := 0; offset < windowLen && startIdx+offset < len(pages); offset++ {
+			idx := startIdx + offset
+			if trimmed[idx] == "" {
+				continue
+			}
+			inSectionWindow[idx] = true
+			if !selected[idx] && selectedCount < maxPages {
+				selected[idx] = true
+				selectedCount++
+			}
 		}
 	}
+
+	// a) Sempre marca a pagina 1 (indice 0) se nao vazia.
+	if trimmed[0] != "" && selectedCount < maxPages {
+		selected[0] = true
+		selectedCount++
+	}
+
+	// b) Termo de Referencia / Anexo I: janela continua de ate 7 paginas.
+	trStart := findSectionStart(nonTOCFolded, isTRSectionStart)
+	markWindow(trStart, 7)
+
+	// c) Minuta do Contrato: janela continua de ate 4 paginas.
+	minutaStart := findSectionStart(nonTOCFolded, isMinutaSectionStart)
+	markWindow(minutaStart, 4)
+
+	// d) Habilitacao / Qualificacao Tecnica: janela continua de 2 paginas.
+	habStart := findSectionStart(nonTOCFolded, isHabilitacaoSectionStart)
+	markWindow(habStart, 2)
+
+	// e) Pontua demais paginas, penalizando fortemente boilerplate puro fora das janelas.
+	rest := make([]scoredPage, 0, len(pages))
+	for i := range pages {
+		if selected[i] || trimmed[i] == "" {
+			continue
+		}
+		score := 0
+		for _, kw := range llmPageKeywords {
+			if strings.Contains(folded[i], kw.term) {
+				score += kw.weight
+			}
+		}
+		if tocDotsRe.MatchString(trimmed[i]) {
+			score -= 15
+		}
+		if countNonSpaceChars(trimmed[i]) >= 200 {
+			score += 5
+		}
+		if !inSectionWindow[i] {
+			for _, bp := range llmBoilerplatePenalties {
+				if strings.Contains(folded[i], bp) {
+					score -= 45
+				}
+			}
+		}
+		rest = append(rest, scoredPage{idx: i, score: score})
+	}
+
 	sort.Slice(rest, func(i, j int) bool {
 		if rest[i].score != rest[j].score {
 			return rest[i].score > rest[j].score
 		}
-		return rest[i].pageNum < rest[j].pageNum
+		return rest[i].idx < rest[j].idx
 	})
 
+	// f) Seleciona por score e aplica overlap da pagina adjacente i+1 para scores altos.
+	const highScoreThreshold = 15
 	for _, c := range rest {
-		if len(selected) >= maxPages {
+		if selectedCount >= maxPages {
 			break
 		}
-		selected = append(selected, c)
+		if !selected[c.idx] {
+			selected[c.idx] = true
+			selectedCount++
+		}
+		if c.score >= highScoreThreshold &&
+			c.idx+1 < len(pages) &&
+			trimmed[c.idx+1] != "" &&
+			!selected[c.idx+1] &&
+			selectedCount < maxPages {
+			selected[c.idx+1] = true
+			selectedCount++
+		}
 	}
 
-	// Ordena pelo numero original da pagina.
-	sort.Slice(selected, func(i, j int) bool {
-		return selected[i].pageNum < selected[j].pageNum
-	})
-
+	// g) Monta a string final em ordem crescente de pagina com overlap de continuacao quando i+1 nao foi incluida.
 	var sb strings.Builder
-	for _, p := range selected {
-		header := fmt.Sprintf("=== PAGINA %d ===\n", p.pageNum)
+	for i := range pages {
+		if !selected[i] {
+			continue
+		}
+		header := fmt.Sprintf("=== PAGINA %d ===\n", i+1)
 		footer := "\n\n"
-		block := header + p.text + footer
+		block := header + trimmed[i] + footer
 		if sb.Len()+len(block) <= maxChars {
 			sb.WriteString(block)
+			if i+1 < len(pages) && !selected[i+1] && trimmed[i+1] != "" {
+				overlapText := firstNRunes(trimmed[i+1], 500)
+				if overlapText != "" {
+					ovHeader := fmt.Sprintf("[CONTINUACAO PAGINA %d (overlap)]\n", i+2)
+					ovBlock := ovHeader + overlapText + footer
+					if sb.Len()+len(ovBlock) <= maxChars {
+						sb.WriteString(ovBlock)
+					} else if rem := maxChars - sb.Len() - len(ovHeader) - len(footer); rem >= 80 {
+						sb.WriteString(ovHeader)
+						sb.WriteString(truncateUTF8Bytes(overlapText, rem))
+						sb.WriteString(footer)
+					}
+				}
+			}
 			continue
 		}
 		remaining := maxChars - sb.Len() - len(header) - len(footer)
 		if remaining > 0 && (sb.Len() == 0 || remaining >= 200) {
 			sb.WriteString(header)
-			sb.WriteString(truncateUTF8Bytes(p.text, remaining))
+			sb.WriteString(truncateUTF8Bytes(trimmed[i], remaining))
 			sb.WriteString(footer)
 		}
 		break
 	}
 
 	return sb.String()
+}
+
+func firstNRunes(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if s == "" || n <= 0 {
+		return ""
+	}
+	count := 0
+	for idx := range s {
+		if count == n {
+			return strings.TrimSpace(s[:idx])
+		}
+		count++
+	}
+	return s
 }
 
 func truncateUTF8Bytes(s string, maxBytes int) string {
