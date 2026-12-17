@@ -275,3 +275,41 @@ func TestAggregateTopWinners_HighTicketRangeAndPluralPrefixMatch(t *testing.T) {
 		t.Fatalf("esperado apenas 33333333000133 na faixa [30k, 1M] com match pneu/pneus+frota, obtido: %+v", got)
 	}
 }
+
+func TestAggregateTopWinners_GardeningMaintenanceDoesNotMatchSpinVehicleByGenericWord(t *testing.T) {
+	spinObj := "REVISÃO 60.000 KM - MANUTENÇÃO CORRETIVA E PREVENTIVA - Veículo SPIN"
+	gardeningText := "Contratação pontual de serviços de jardinagem, na modalidade de manutenção de gramados, corte de grama, incluindo fornecimento de mão de obra, ferramentas, equipamentos, combustíveis"
+
+	rows := []WinnerEvidenceRow{
+		{
+			CNPJ:        "77888999000100",
+			RazaoSocial: "LANCHONETE E JARDINAGEM EXEMPLO ME",
+			IsMEEPP:     1,
+			Valor:       5400.00,
+			UF:          "PR",
+			Texto:       gardeningText,
+		},
+	}
+
+	// Mesmo sem filtro de nicho, a similaridade lexical nao deve casar apenas por "manutencao".
+	gotLexicalOnly := AggregateTopWinners(rows, WinnerFilterCriteria{
+		Nicho:          "",
+		TenderObject:   spinObj,
+		EstimatedValue: 7368.74,
+		Limit:          8,
+	})
+	if len(gotLexicalOnly) != 0 {
+		t.Fatalf("jardinagem/manutencao de gramados nao deve dar match lexical com edital SPIN: %+v", gotLexicalOnly)
+	}
+
+	// Com filtro de nicho frota_logistica, tambem deve ser excluido.
+	gotWithNiche := AggregateTopWinners(rows, WinnerFilterCriteria{
+		Nicho:          taxonomy.NicheFrotaLogistica,
+		TenderObject:   spinObj,
+		EstimatedValue: 7368.74,
+		Limit:          8,
+	})
+	if len(gotWithNiche) != 0 {
+		t.Fatalf("jardinagem com combustiveis nao deve entrar em frota_logistica para edital SPIN: %+v", gotWithNiche)
+	}
+}

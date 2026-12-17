@@ -307,6 +307,44 @@ var incompatibleMaintenanceCNAEKeywords = []string{
 	"implementos agricolas",
 }
 
+var automotiveContextKeywords = []string{
+	"veiculo",
+	"automovel",
+	"automoveis",
+	"automotivo",
+	"automotiva",
+	"caminhao",
+	"caminhoes",
+	"frota",
+	"pneu",
+	"oleo",
+	"freio",
+	"suspensao",
+	"alinhamento",
+	"balanceamento",
+	"revisao",
+	"motor",
+	"oficina",
+}
+
+var incompatibleAutomotiveOtherSectorCNAEKeywords = []string{
+	"lanchonete",
+	"restaurante",
+	"alimentacao",
+	"padaria",
+	"bebida",
+	"jardinagem",
+	"paisagismo",
+	"limpeza",
+	"vestuario",
+	"papelaria",
+	"construcao de edificios",
+	"obras de terraplenagem",
+	"hospitalar",
+	"farmacia",
+	"odontolog",
+}
+
 var cnaeStopwords = map[string]struct{}{
 	"para": {}, "sobre": {}, "entre": {}, "outros": {}, "outras": {},
 	"comercio": {}, "servicos": {}, "servico": {}, "contratacao": {}, "aquisicao": {},
@@ -326,9 +364,14 @@ func ScoreCNAECompatibility(cnaePrincipal, tenderObject string) (score int, comp
 		if containsAnySubstring(cnaeNorm, maintenanceCNAEKeywords...) {
 			return 20, true
 		}
-		if !containsAnySubstring(cnaeNorm, "manutencao", "reparacao") &&
-			containsAnySubstring(cnaeNorm, incompatibleMaintenanceCNAEKeywords...) {
-			return -20, false
+		if !containsAnySubstring(cnaeNorm, "manutencao", "reparacao") {
+			if containsAnySubstring(cnaeNorm, incompatibleMaintenanceCNAEKeywords...) {
+				return -20, false
+			}
+			if containsAnySubstring(objNorm, automotiveContextKeywords...) &&
+				containsAnySubstring(cnaeNorm, incompatibleAutomotiveOtherSectorCNAEKeywords...) {
+				return -20, false
+			}
 		}
 	}
 

@@ -83,6 +83,12 @@ var procurementStopwords = map[string]struct{}{
 	"valor": {}, "valores": {}, "geral": {}, "gerais": {}, "objeto": {},
 	"futura": {}, "eventual": {}, "destinado": {}, "destinada": {}, "atender": {}, "necessidades": {},
 	"secretaria": {}, "unidade": {}, "unidades": {}, "especificacoes": {}, "condicoes": {},
+	// Termos genericos de acao/licitacao que nao devem gerar match lexical isolado
+	"manutencao": {}, "corretiva": {}, "preventiva": {}, "execucao": {}, "locacao": {},
+	"instalacao": {}, "substituicao": {}, "reposicao": {}, "adequacao": {}, "atendimento": {},
+	"sistema": {}, "sistemas": {}, "equipamento": {}, "equipamentos": {},
+	"controle": {}, "gestao": {}, "apoio": {}, "tecnico": {}, "tecnica": {},
+	"mensal": {}, "anual": {}, "pontual": {},
 }
 
 func extractSignificantTokens(text string) []string {
