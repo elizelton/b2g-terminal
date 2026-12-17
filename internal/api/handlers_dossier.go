@@ -245,16 +245,18 @@ func (s *Server) handleTenderDossier(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	hist, err := s.ch.QueryOrganHistory(r.Context(), tender.OrgaoCNPJ)
+	hist, err := s.ch.QueryOrganHistoryForNiche(r.Context(), tender.OrgaoCNPJ, tender.Nicho, tender.UF)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
 
-	if len(hist.TopWinners) == 0 && strings.TrimSpace(tender.OrgaoCNPJ) != "" && s.ch != nil {
-		if inserted := s.syncOrganContratosOnDemand(r.Context(), tender.OrgaoCNPJ); inserted > 0 {
-			if refreshed, qErr := s.ch.QueryOrganHistory(r.Context(), tender.OrgaoCNPJ); qErr == nil {
-				hist = refreshed
+	if hist.WinnersScope != "same_niche" && strings.TrimSpace(tender.OrgaoCNPJ) != "" && s.ch != nil {
+		if cnt, cntErr := s.ch.CountOrganContratos(r.Context(), tender.OrgaoCNPJ); cntErr == nil && cnt == 0 {
+			if inserted := s.syncOrganContratosOnDemand(r.Context(), tender.OrgaoCNPJ); inserted > 0 {
+				if refreshed, qErr := s.ch.QueryOrganHistoryForNiche(r.Context(), tender.OrgaoCNPJ, tender.Nicho, tender.UF); qErr == nil {
+					hist = refreshed
+				}
 			}
 		}
 	}

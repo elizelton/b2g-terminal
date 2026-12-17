@@ -199,6 +199,8 @@ export interface OrganHistoryStats {
   desconto_medio_pct: number;
   amostras_desconto: number | string;
   top_winners: CompetitorSummary[];
+  winners_scope?: "same_niche" | "region_same_niche" | "none" | string;
+  winners_scope_label?: string;
 }
 
 export interface DecisionVerdict {

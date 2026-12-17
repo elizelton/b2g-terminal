@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 
+	"github.com/elizelton/b2g-terminal/internal/contracts"
 	"github.com/elizelton/b2g-terminal/internal/taxonomy"
 )
 
@@ -20,6 +22,126 @@ type OrganHistoryStats struct {
 	DescontoMedioPct      float64             `json:"desconto_medio_pct"`
 	AmostrasDesconto      uint64              `json:"amostras_desconto,string"`
 	TopWinners            []CompetitorSummary `json:"top_winners"`
+	WinnersScope          string              `json:"winners_scope"` // "same_niche" | "region_same_niche" | "none"
+	WinnersScopeLabel     string              `json:"winners_scope_label,omitempty"`
+}
+
+// WinnerEvidenceRow representa uma evidencia bruta de item homologado ou contrato para agregacao de vencedores.
+type WinnerEvidenceRow struct {
+	CNPJ        string  `json:"cnpj"`
+	RazaoSocial string  `json:"razao_social"`
+	IsMEEPP     uint8   `json:"is_me_epp"`
+	Valor       float64 `json:"valor"`
+	UF          string  `json:"uf"`
+	Texto       string  `json:"texto"`
+}
+
+var excludedPublicMonopolies = []string{
+	"SANEPAR",
+	"COMPANHIA DE SANEAMENTO",
+	"COPEL",
+	"SABESP",
+	"CEDAE",
+	"CEMIG",
+	"CORREIOS",
+	"EMPRESA BRASILEIRA DE CORREIOS",
+	"CAIXA ECONOMICA FEDERAL",
+	"BANCO DO BRASIL",
+}
+
+func isExcludedPublicMonopoly(razaoSocial string) bool {
+	upperNorm := strings.ToUpper(taxonomy.NormalizeText(razaoSocial))
+	if upperNorm == "" {
+		return false
+	}
+	for _, token := range excludedPublicMonopolies {
+		if strings.Contains(upperNorm, token) {
+			return true
+		}
+	}
+	return false
+}
+
+// AggregateTopWinnersByNiche filtra e agrega evidencias de vencedores por CNPJ para o nicho alvo.
+func AggregateTopWinnersByNiche(rows []WinnerEvidenceRow, targetNicho string, limit int) []CompetitorSummary {
+	if limit <= 0 {
+		limit = 3
+	}
+	target := strings.ToLower(strings.TrimSpace(targetNicho))
+
+	type aggEntry struct {
+		cnpj        string
+		razaoSocial string
+		isMEEPP     uint8
+		itensGanhos uint64
+		valorTotal  float64
+		ufs         map[string]struct{}
+	}
+
+	byCNPJ := make(map[string]*aggEntry)
+	for _, row := range rows {
+		cnpj, err := contracts.NormalizeCNPJ(strings.Trim(row.CNPJ, "\x00 "))
+		if err != nil {
+			continue
+		}
+		if target != "" {
+			if isExcludedPublicMonopoly(row.RazaoSocial) {
+				continue
+			}
+			if taxonomy.Classify(row.Texto) != target {
+				continue
+			}
+		}
+
+		entry, ok := byCNPJ[cnpj]
+		if !ok {
+			entry = &aggEntry{
+				cnpj: cnpj,
+				ufs:  make(map[string]struct{}),
+			}
+			byCNPJ[cnpj] = entry
+		}
+		if razao := strings.TrimSpace(row.RazaoSocial); razao != "" {
+			entry.razaoSocial = razao
+		}
+		if row.IsMEEPP > entry.isMEEPP {
+			entry.isMEEPP = row.IsMEEPP
+		}
+		entry.itensGanhos++
+		if !math.IsNaN(row.Valor) && !math.IsInf(row.Valor, 0) {
+			entry.valorTotal += row.Valor
+		}
+		if uf := strings.ToUpper(strings.TrimSpace(row.UF)); uf != "" {
+			entry.ufs[uf] = struct{}{}
+		}
+	}
+
+	out := make([]CompetitorSummary, 0, len(byCNPJ))
+	for _, entry := range byCNPJ {
+		out = append(out, CompetitorSummary{
+			CNPJVencedor: entry.cnpj,
+			RazaoSocial:  entry.razaoSocial,
+			IsMEEPP:      entry.isMEEPP,
+			ItensGanhos:  entry.itensGanhos,
+			ValorTotal:   math.Round(entry.valorTotal*100) / 100,
+			UFsAtuacao:   uint64(len(entry.ufs)),
+		})
+	}
+
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].ValorTotal != out[j].ValorTotal {
+			return out[i].ValorTotal > out[j].ValorTotal
+		}
+		if out[i].ItensGanhos != out[j].ItensGanhos {
+			return out[i].ItensGanhos > out[j].ItensGanhos
+		}
+		return out[i].CNPJVencedor < out[j].CNPJVencedor
+	})
+
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out
 }
 
 // QueryTenderByNumeroControle busca um edital especifico no ClickHouse e aplica classificacao de nicho.
@@ -58,12 +180,47 @@ func (s *ClickHouseStore) QueryTenderByNumeroControle(ctx context.Context, numer
 	return &row, nil
 }
 
+// CountOrganContratos retorna o total de contratos armazenados para um orgao no ClickHouse.
+func (s *ClickHouseStore) CountOrganContratos(ctx context.Context, orgaoCNPJ string) (uint64, error) {
+	cnpjSafe := strings.ReplaceAll(strings.TrimSpace(orgaoCNPJ), "'", "")
+	if cnpjSafe == "" {
+		return 0, nil
+	}
+	sql := fmt.Sprintf(
+		"SELECT toUInt64(count()) AS c FROM pncp_contratos FINAL WHERE orgao_cnpj = '%s' FORMAT JSONEachRow",
+		cnpjSafe,
+	)
+	out, err := s.Exec(ctx, sql)
+	if err != nil {
+		return 0, err
+	}
+	line := strings.TrimSpace(out)
+	if line == "" {
+		return 0, nil
+	}
+	var res struct {
+		C uint64 `json:"c,string"`
+	}
+	if err := json.Unmarshal([]byte(line), &res); err != nil {
+		return 0, fmt.Errorf("decode count organ contratos: %w", err)
+	}
+	return res.C, nil
+}
+
 // QueryOrganHistory agrega editais publicados, desconto medio real homologado e top 3 vencedores do orgao.
 func (s *ClickHouseStore) QueryOrganHistory(ctx context.Context, orgaoCNPJ string) (OrganHistoryStats, error) {
+	return s.QueryOrganHistoryForNiche(ctx, orgaoCNPJ, "", "")
+}
+
+// QueryOrganHistoryForNiche agrega o historico do orgao filtrando os top 3 vencedores pelo nicho alvo (com fallback regional no mesmo nicho).
+func (s *ClickHouseStore) QueryOrganHistoryForNiche(ctx context.Context, orgaoCNPJ, targetNicho, uf string) (OrganHistoryStats, error) {
 	cnpjSafe := strings.ReplaceAll(strings.TrimSpace(orgaoCNPJ), "'", "")
+	target := strings.ToLower(strings.TrimSpace(targetNicho))
+	ufSafe := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(uf), "'", ""))
 	stats := OrganHistoryStats{
-		OrgaoCNPJ:  cnpjSafe,
-		TopWinners: []CompetitorSummary{},
+		OrgaoCNPJ:    cnpjSafe,
+		TopWinners:   []CompetitorSummary{},
+		WinnersScope: "none",
 	}
 	if cnpjSafe == "" {
 		return stats, nil
@@ -119,62 +276,114 @@ func (s *ClickHouseStore) QueryOrganHistory(ctx context.Context, orgaoCNPJ strin
 		}
 	}
 
-	// 3. Top 3 vencedores recorrentes nesse orgao
-	winnersSQL := fmt.Sprintf(`
+	// 3. Top 3 vencedores recorrentes no nicho (orgao -> fallback regional no mesmo nicho)
+	organItensSQL := fmt.Sprintf(`
 		SELECT
-			cnpj_vencedor,
-			anyLast(razao_social_vencedor) AS razao_social,
-			max(is_me_epp) AS is_me_epp,
-			toUInt64(count()) AS itens_ganhos,
-			round(sum(valor_total_homologado), 2) AS valor_total,
-			toUInt64(uniqExact(uf)) AS ufs_atuacao
+			cnpj_vencedor AS cnpj,
+			razao_social_vencedor AS razao_social,
+			is_me_epp,
+			valor_total_homologado AS valor,
+			uf,
+			descricao AS texto
 		FROM pncp_itens_resultados FINAL
 		WHERE orgao_cnpj = '%s'
-		GROUP BY cnpj_vencedor
-		ORDER BY valor_total DESC, itens_ganhos DESC
-		LIMIT 3
+		ORDER BY data_resultado DESC
+		LIMIT 1000
 		FORMAT JSONEachRow`, cnpjSafe)
 
-	stats.TopWinners = s.queryTopWinners(ctx, winnersSQL)
+	winners := AggregateTopWinnersByNiche(s.queryWinnerEvidence(ctx, organItensSQL), target, 3)
 
-	if len(stats.TopWinners) == 0 {
-		contratosSQL := fmt.Sprintf(`
+	if len(winners) == 0 {
+		organContratosSQL := fmt.Sprintf(`
 			SELECT
-				cnpj_fornecedor AS cnpj_vencedor,
-				anyLast(razao_social_fornecedor) AS razao_social,
+				cnpj_fornecedor AS cnpj,
+				razao_social_fornecedor AS razao_social,
 				toUInt8(0) AS is_me_epp,
-				toUInt64(count()) AS itens_ganhos,
-				round(sum(valor_global), 2) AS valor_total,
-				toUInt64(uniqExact(uf)) AS ufs_atuacao
+				valor_global AS valor,
+				uf,
+				objeto AS texto
 			FROM pncp_contratos FINAL
 			WHERE orgao_cnpj = '%s'
 				AND length(cnpj_fornecedor) = 14
-			GROUP BY cnpj_fornecedor
-			ORDER BY valor_total DESC, itens_ganhos DESC
-			LIMIT 3
+			ORDER BY data_vigencia_fim DESC
+			LIMIT 500
 			FORMAT JSONEachRow`, cnpjSafe)
-		stats.TopWinners = s.queryTopWinners(ctx, contratosSQL)
+		winners = AggregateTopWinnersByNiche(s.queryWinnerEvidence(ctx, organContratosSQL), target, 3)
 	}
 
+	nicheLabel := taxonomy.LabelFor(target)
+	if len(winners) > 0 {
+		stats.TopWinners = winners
+		stats.WinnersScope = "same_niche"
+		if target != "" {
+			stats.WinnersScopeLabel = fmt.Sprintf("Em %s neste órgão", nicheLabel)
+		} else {
+			stats.WinnersScopeLabel = "Neste órgão"
+		}
+		return stats, nil
+	}
+
+	if target != "" && ufSafe != "" {
+		regionItensSQL := fmt.Sprintf(`
+			SELECT
+				cnpj_vencedor AS cnpj,
+				razao_social_vencedor AS razao_social,
+				is_me_epp,
+				valor_total_homologado AS valor,
+				uf,
+				descricao AS texto
+			FROM pncp_itens_resultados FINAL
+			WHERE uf = '%s'
+			ORDER BY data_resultado DESC
+			LIMIT 1000
+			FORMAT JSONEachRow`, ufSafe)
+		regionContratosSQL := fmt.Sprintf(`
+			SELECT
+				cnpj_fornecedor AS cnpj,
+				razao_social_fornecedor AS razao_social,
+				toUInt8(0) AS is_me_epp,
+				valor_global AS valor,
+				uf,
+				objeto AS texto
+			FROM pncp_contratos FINAL
+			WHERE uf = '%s'
+				AND length(cnpj_fornecedor) = 14
+			ORDER BY data_vigencia_fim DESC
+			LIMIT 500
+			FORMAT JSONEachRow`, ufSafe)
+
+		regionRows := append(s.queryWinnerEvidence(ctx, regionItensSQL), s.queryWinnerEvidence(ctx, regionContratosSQL)...)
+		regionWinners := AggregateTopWinnersByNiche(regionRows, target, 3)
+		if len(regionWinners) > 0 {
+			stats.TopWinners = regionWinners
+			stats.WinnersScope = "region_same_niche"
+			stats.WinnersScopeLabel = fmt.Sprintf("Referência em %s (%s) — sem histórico específico neste órgão", nicheLabel, ufSafe)
+			return stats, nil
+		}
+	}
+
+	stats.WinnersScope = "none"
+	stats.WinnersScopeLabel = ""
 	return stats, nil
 }
 
-func (s *ClickHouseStore) queryTopWinners(ctx context.Context, sql string) []CompetitorSummary {
-	winners := []CompetitorSummary{}
+func (s *ClickHouseStore) queryWinnerEvidence(ctx context.Context, sql string) []WinnerEvidenceRow {
+	rows := []WinnerEvidenceRow{}
 	out, err := s.Exec(ctx, sql)
 	if err != nil {
-		return winners
+		return rows
 	}
 	sc := bufio.NewScanner(strings.NewReader(out))
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if line == "" {
 			continue
 		}
-		var c CompetitorSummary
-		if err := json.Unmarshal([]byte(line), &c); err == nil {
-			winners = append(winners, c)
+		var r WinnerEvidenceRow
+		if err := json.Unmarshal([]byte(line), &r); err == nil {
+			rows = append(rows, r)
 		}
 	}
-	return winners
+	return rows
 }
