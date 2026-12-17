@@ -10,6 +10,7 @@ import (
 
 	"github.com/elizelton/b2g-terminal/internal/pncp"
 	"github.com/elizelton/b2g-terminal/internal/storage"
+	"github.com/elizelton/b2g-terminal/internal/taxonomy"
 )
 
 func populateEmptyItemsFromAudit(ctx context.Context, ch *storage.ClickHouseStore, nc string, res *pncp.EditalAuditResult) int {
@@ -125,7 +126,16 @@ func (s *Server) handleTenderAudit(w http.ResponseWriter, r *http.Request) {
 		client = pncp.NewClient()
 	}
 
-	res, err := pncp.DownloadAndAuditEditalWithLLM(r.Context(), client, s.llmCfg, nc)
+	categorySlug := ""
+	if s.ch != nil {
+		if tender, err := s.ch.QueryTenderByNumeroControle(r.Context(), nc); err == nil && tender != nil {
+			if obj := strings.TrimSpace(tender.ObjetoCompra); obj != "" {
+				categorySlug = taxonomy.Classify(obj)
+			}
+		}
+	}
+
+	res, err := pncp.DownloadAndAuditEditalWithOptions(r.Context(), client, s.llmCfg, nc, categorySlug)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return

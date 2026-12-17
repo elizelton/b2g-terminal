@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/elizelton/b2g-terminal/internal/taxonomy"
 )
 
 const (
@@ -171,8 +173,106 @@ type llmFindingItem struct {
 	RiskLevel string `json:"risk_level"`
 }
 
+type categorySignalSpec struct {
+	Key   string
+	Label string
+}
+
+var categorySignalSpecs = map[string][]categorySignalSpec{
+	taxonomy.NicheSaude: {
+		{Key: "registro_anvisa", Label: "Registro ANVISA / MS"},
+		{Key: "validade_minima_entrega", Label: "Validade mínima na entrega"},
+		{Key: "afe_alvara_sanitario", Label: "AFE / Alvará Sanitário"},
+		{Key: "cadeia_fria", Label: "Armazenamento / Cadeia fria"},
+	},
+	taxonomy.NicheFrotaLogistica: {
+		{Key: "raio_oficina", Label: "Raio máximo da oficina / distância"},
+		{Key: "pecas_genuinas", Label: "Exigência de peças genuínas/originais"},
+		{Key: "tabela_referencia", Label: "Tabela de referência (Audatex/Cilia/Tempária)"},
+		{Key: "guincho_reboque", Label: "Guincho / reboque incluso"},
+	},
+	taxonomy.NicheAlimentacao: {
+		{Key: "entrega_parcelada", Label: "Frequência de entrega (semanal/parcelada)"},
+		{Key: "sif_alvara_sanitario", Label: "SIF / SIE / SIM / Alvará Sanitário"},
+		{Key: "transporte_refrigerado", Label: "Transporte refrigerado / isotérmico"},
+		{Key: "validade_pereciveis", Label: "Validade mínima de perecíveis"},
+	},
+	taxonomy.NicheObrasEngenharia: {
+		{Key: "crea_cau_cat", Label: "CREA / CAU e Acervo Técnico (CAT)"},
+		{Key: "visita_tecnica", Label: "Visita técnica (obrigatória ou facultativa)"},
+		{Key: "garantia_contratual", Label: "Garantia contratual / caução"},
+		{Key: "planilha_bdi", Label: "Planilha SINAPI / BDI obrigatória"},
+	},
+	taxonomy.NicheTISoftware: {
+		{Key: "prova_conceito", Label: "Prova de Conceito (PoC)"},
+		{Key: "sla_atendimento", Label: "SLA / Atendimento in-loco"},
+		{Key: "carta_solidariedade", Label: "Carta de solidariedade / revenda autorizada"},
+		{Key: "implantacao_migracao", Label: "Implantação / migração / treinamento"},
+	},
+	taxonomy.NicheFacilities: {
+		{Key: "dedicacao_exclusiva", Label: "Dedicação exclusiva de mão de obra / CCT"},
+		{Key: "vistoria_previa", Label: "Vistoria prévia obrigatória"},
+		{Key: "atestado_postos", Label: "Atestado mínimo de postos / m²"},
+		{Key: "insumos_equipamentos", Label: "Fornecimento de insumos / equipamentos"},
+	},
+	taxonomy.NicheEducacao: {
+		{Key: "entrega_multiplos_locais", Label: "Entrega em múltiplas escolas / unidades"},
+		{Key: "amostra_padrao", Label: "Amostra / aprovação de modelo ou arte"},
+		{Key: "selo_inmetro_abnt", Label: "Certificação INMETRO / ABNT"},
+	},
+	taxonomy.NicheSuprimentos: {
+		{Key: "entrega_multiplos_locais", Label: "Entrega em múltiplos endereços"},
+		{Key: "marca_referencia", Label: "Marca de referência / similaridade"},
+		{Key: "montagem_instalacao", Label: "Montagem / instalação inclusa"},
+		{Key: "norma_tecnica", Label: "Norma técnica (ABNT / INMETRO)"},
+	},
+}
+
+func resolveCategorySlugForAudit(categorySlug string, pages []string) string {
+	slug := strings.ToLower(strings.TrimSpace(categorySlug))
+	if taxonomy.IsValidNiche(slug) {
+		return slug
+	}
+	inferred := inferCategorySlugFromPages(pages)
+	if taxonomy.IsValidNiche(inferred) {
+		return inferred
+	}
+	return taxonomy.NicheSuprimentos
+}
+
+func buildCategorySignalsPrompt(categorySlug string) string {
+	specs, ok := categorySignalSpecs[categorySlug]
+	if !ok {
+		categorySlug = taxonomy.NicheSuprimentos
+		specs = categorySignalSpecs[taxonomy.NicheSuprimentos]
+	}
+	label := taxonomy.LabelFor(categorySlug)
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "Categoria do edital: %s (%s)\n", categorySlug, label)
+	b.WriteString("Preencha tambem dentro de \"structured\" o campo \"category_signals\" (array de objetos) avaliando os seguintes sinais decisorios especificos desta categoria:\n")
+	for _, spec := range specs {
+		fmt.Fprintf(&b, "- key=%q, label=%q\n", spec.Key, spec.Label)
+	}
+	b.WriteString(`Formato de cada sinal em "structured.category_signals":
+{ "key": "...", "label": "...", "value": "valor concreto ou Nao especificado", "status": "ok | attention | blocker | unknown", "page": N, "clause": "..." }
+Regras de "status" em category_signals:
+- "blocker": trava geografica/regulatoria forte (ex.: oficina a ate X km, visita tecnica obrigatoria sem alternativa, carta de solidariedade exclusiva, registro especifico impeditivo).
+- "attention": exigencia operacional relevante (ex.: ANVISA, CREA/CAT, PoC, entrega semanal/multiplos locais, transporte refrigerado, garantia contratual 5%).
+- "ok": explicitamente dispensado/facultativo/padrao simples.
+- "unknown": nao especificado no texto (zero inferencia!).
+
+`)
+	return b.String()
+}
+
 // EnrichAuditWithLLM envia um recorte relevante das paginas para o LLM e faz merge seguro na auditoria base.
 func EnrichAuditWithLLM(ctx context.Context, cfg *LLMConfig, base *EditalAuditResult, pages []string) error {
+	return EnrichAuditWithLLMForCategory(ctx, cfg, base, pages, "")
+}
+
+// EnrichAuditWithLLMForCategory envia um recorte relevante das paginas para o LLM com sinais decisorios da categoria.
+func EnrichAuditWithLLMForCategory(ctx context.Context, cfg *LLMConfig, base *EditalAuditResult, pages []string, categorySlug string) error {
 	if !cfg.Enabled() {
 		return errors.New("llm nao configurado")
 	}
@@ -184,6 +284,9 @@ func EnrichAuditWithLLM(ctx context.Context, cfg *LLMConfig, base *EditalAuditRe
 	if strings.TrimSpace(excerpt) == "" {
 		return errors.New("nenhum texto disponivel para analise LLM")
 	}
+
+	resolvedSlug := resolveCategorySlugForAudit(categorySlug, pages)
+	userPrompt := buildCategorySignalsPrompt(resolvedSlug) + "Paginas do edital/Termo de Referencia:\n\n" + excerpt
 
 	baseURL := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
 	if baseURL == "" {
@@ -206,7 +309,7 @@ func EnrichAuditWithLLM(ctx context.Context, cfg *LLMConfig, base *EditalAuditRe
 		ResponseFormat: map[string]string{"type": "json_object"},
 		Messages: []chatMessage{
 			{Role: "system", Content: editalLLMSystemPrompt},
-			{Role: "user", Content: "Paginas do edital/Termo de Referencia:\n\n" + excerpt},
+			{Role: "user", Content: userPrompt},
 		},
 	}
 
@@ -266,7 +369,7 @@ func EnrichAuditWithLLM(ctx context.Context, cfg *LLMConfig, base *EditalAuditRe
 
 	mergeLLMFindings(base, parsedFindings)
 	if parsed.Structured != nil {
-		sanitizeStructuredSummary(parsed.Structured)
+		sanitizeStructuredSummary(parsed.Structured, resolvedSlug)
 		base.Structured = parsed.Structured
 	}
 	if base.FoundCount > 0 {
@@ -439,7 +542,19 @@ func truncateClause80(s string) string {
 	return strings.TrimSpace(string(r[:80]))
 }
 
-func sanitizeStructuredSummary(s *StructuredEditalSummary) {
+func isValidSignalStatus(status string) bool {
+	return status == "ok" || status == "attention" || status == "blocker" || status == "unknown"
+}
+
+func sanitizeSignalStatus(status string) string {
+	s := strings.ToLower(strings.TrimSpace(status))
+	if isValidSignalStatus(s) {
+		return s
+	}
+	return "unknown"
+}
+
+func sanitizeStructuredSummary(s *StructuredEditalSummary, categorySlug string) {
 	if s == nil {
 		return
 	}
@@ -447,6 +562,49 @@ func sanitizeStructuredSummary(s *StructuredEditalSummary) {
 	s.LocalEntregaEndereco = strings.TrimSpace(s.LocalEntregaEndereco)
 	s.PagamentoCondicao = strings.TrimSpace(s.PagamentoCondicao)
 	s.ValidadeProduto = strings.TrimSpace(s.ValidadeProduto)
+
+	slug := strings.ToLower(strings.TrimSpace(categorySlug))
+	if !taxonomy.IsValidNiche(slug) {
+		candidate := strings.ToLower(strings.TrimSpace(s.CategorySlug))
+		if taxonomy.IsValidNiche(candidate) {
+			slug = candidate
+		} else {
+			slug = taxonomy.NicheSuprimentos
+		}
+	}
+	s.CategorySlug = slug
+	s.CategoryLabel = taxonomy.LabelFor(slug)
+
+	if len(s.CategorySignals) > 0 {
+		cleanSignals := make([]CategorySignal, 0, min(len(s.CategorySignals), 6))
+		for _, sig := range s.CategorySignals {
+			if len(cleanSignals) >= 6 {
+				break
+			}
+			label := strings.TrimSpace(sig.Label)
+			value := strings.TrimSpace(sig.Value)
+			if label == "" || value == "" {
+				continue
+			}
+			page := sig.Page
+			if page < 0 {
+				page = 0
+			}
+			cleanSignals = append(cleanSignals, CategorySignal{
+				Key:    strings.TrimSpace(sig.Key),
+				Label:  label,
+				Value:  value,
+				Status: sanitizeSignalStatus(sig.Status),
+				Page:   page,
+				Clause: truncateClause80(strings.TrimSpace(sig.Clause)),
+			})
+		}
+		if len(cleanSignals) == 0 {
+			s.CategorySignals = nil
+		} else {
+			s.CategorySignals = cleanSignals
+		}
+	}
 
 	if len(s.ExtractedItems) == 0 {
 		return

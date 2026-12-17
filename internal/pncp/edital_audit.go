@@ -16,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/elizelton/b2g-terminal/internal/contracts"
+	"github.com/elizelton/b2g-terminal/internal/taxonomy"
 	"github.com/ledongthuc/pdf"
 	"golang.org/x/text/runes"
 	"golang.org/x/text/transform"
@@ -58,23 +59,36 @@ type ExtractedItem struct {
 	ValorTotal    float64 `json:"valor_total,omitempty"`
 }
 
+// CategorySignal representa um sinal decisorio especifico da categoria do edital extraido via LLM.
+type CategorySignal struct {
+	Key    string `json:"key"`
+	Label  string `json:"label"`
+	Value  string `json:"value"`
+	Status string `json:"status"` // "ok" | "attention" | "blocker" | "unknown"
+	Page   int    `json:"page,omitempty"`
+	Clause string `json:"clause,omitempty"`
+}
+
 // StructuredEditalSummary consolida os dados estruturados extraidos do edital/TR via LLM.
 type StructuredEditalSummary struct {
-	ObjetoResumido         string          `json:"objeto_resumido,omitempty"`
-	PrazoEntregaDias       *int            `json:"prazo_entrega_dias,omitempty"`
-	PrazoEntregaTipo       string          `json:"prazo_entrega_tipo,omitempty"` // "dias_uteis" | "dias_corridos" | "imediato" | "outro"
-	LocalEntregaEndereco   string          `json:"local_entrega_endereco,omitempty"`
-	FreteModalidade        string          `json:"frete_modalidade,omitempty"` // "CIF" | "FOB" | "local" | "nao_informado"
-	AmostraExigida         *bool           `json:"amostra_exigida,omitempty"`
-	AtestadoTecnicoExigido *bool           `json:"atestado_tecnico_exigido,omitempty"`
-	PrazoPagamentoDias     *int            `json:"prazo_pagamento_dias,omitempty"`
-	PagamentoCondicao      string          `json:"pagamento_condicao,omitempty"`
-	GarantiaMeses          *int            `json:"garantia_meses,omitempty"`
-	ValidadeProduto        string          `json:"validade_produto,omitempty"`
-	ValidadePropostaDias   *int            `json:"validade_proposta_dias,omitempty"`
-	HabilitacaoResumo      []string        `json:"habilitacao_resumo,omitempty"`
-	AlertasCriticos        []string        `json:"alertas_criticos,omitempty"`
-	ExtractedItems         []ExtractedItem `json:"extracted_items,omitempty"`
+	ObjetoResumido         string           `json:"objeto_resumido,omitempty"`
+	PrazoEntregaDias       *int             `json:"prazo_entrega_dias,omitempty"`
+	PrazoEntregaTipo       string           `json:"prazo_entrega_tipo,omitempty"` // "dias_uteis" | "dias_corridos" | "imediato" | "outro"
+	LocalEntregaEndereco   string           `json:"local_entrega_endereco,omitempty"`
+	FreteModalidade        string           `json:"frete_modalidade,omitempty"` // "CIF" | "FOB" | "local" | "nao_informado"
+	AmostraExigida         *bool            `json:"amostra_exigida,omitempty"`
+	AtestadoTecnicoExigido *bool            `json:"atestado_tecnico_exigido,omitempty"`
+	PrazoPagamentoDias     *int             `json:"prazo_pagamento_dias,omitempty"`
+	PagamentoCondicao      string           `json:"pagamento_condicao,omitempty"`
+	GarantiaMeses          *int             `json:"garantia_meses,omitempty"`
+	ValidadeProduto        string           `json:"validade_produto,omitempty"`
+	ValidadePropostaDias   *int             `json:"validade_proposta_dias,omitempty"`
+	HabilitacaoResumo      []string         `json:"habilitacao_resumo,omitempty"`
+	AlertasCriticos        []string         `json:"alertas_criticos,omitempty"`
+	ExtractedItems         []ExtractedItem  `json:"extracted_items,omitempty"`
+	CategorySlug           string           `json:"category_slug,omitempty"`
+	CategoryLabel          string           `json:"category_label,omitempty"`
+	CategorySignals        []CategorySignal `json:"category_signals,omitempty"`
 }
 
 // EditalAuditResult consolida o resultado da auditoria automatica de um edital no PNCP.
@@ -1143,8 +1157,41 @@ func DownloadAndAuditEdital(ctx context.Context, client *Client, numeroControle 
 	return *res, nil
 }
 
+func inferCategorySlugFromPages(pages []string) string {
+	if len(pages) == 0 {
+		return taxonomy.Classify("")
+	}
+	compacted := make([]string, len(pages))
+	nonTOCFolded := make([]string, len(pages))
+	for i, raw := range pages {
+		c := compactLayoutText(raw)
+		if c == "" {
+			continue
+		}
+		compacted[i] = c
+		nonTOCFolded[i] = foldNonTOCLines(c)
+	}
+	var parts []string
+	if compacted[0] != "" {
+		parts = append(parts, firstNRunes(compacted[0], 3000))
+	}
+	trStart := findSectionStartByHeadingOrFallback(compacted, nonTOCFolded, isTRHeading, isTRSectionStart)
+	if trStart >= 0 && trStart != 0 && compacted[trStart] != "" {
+		parts = append(parts, firstNRunes(compacted[trStart], 3000))
+	}
+	if trStart >= 0 && trStart+1 < len(compacted) && compacted[trStart+1] != "" {
+		parts = append(parts, firstNRunes(compacted[trStart+1], 2000))
+	}
+	return taxonomy.Classify(strings.Join(parts, "\n"))
+}
+
 // DownloadAndAuditEditalWithLLM busca os anexos no PNCP, executa auditoria deterministica e enriquece via LLM quando configurado.
 func DownloadAndAuditEditalWithLLM(ctx context.Context, client *Client, llmCfg *LLMConfig, numeroControle string) (*EditalAuditResult, error) {
+	return DownloadAndAuditEditalWithOptions(ctx, client, llmCfg, numeroControle, "")
+}
+
+// DownloadAndAuditEditalWithOptions busca os anexos no PNCP, executa auditoria deterministica e enriquece via LLM para uma categoria especifica.
+func DownloadAndAuditEditalWithOptions(ctx context.Context, client *Client, llmCfg *LLMConfig, numeroControle string, categorySlug string) (*EditalAuditResult, error) {
 	numeroControle = strings.TrimSpace(numeroControle)
 	cnpj, ano, seq, err := ParseNumeroControlePNCP(numeroControle)
 	if err != nil {
@@ -1210,8 +1257,13 @@ func DownloadAndAuditEditalWithLLM(ctx context.Context, client *Client, llmCfg *
 	res.Cached = false
 	res.AuditedAt = auditedAt
 
+	resolvedCategory := strings.ToLower(strings.TrimSpace(categorySlug))
+	if resolvedCategory == "" || !taxonomy.IsValidNiche(resolvedCategory) {
+		resolvedCategory = inferCategorySlugFromPages(pages)
+	}
+
 	if llmCfg != nil && llmCfg.Enabled() && hasSufficientTextForLLM(pages) {
-		if err := EnrichAuditWithLLM(ctx, llmCfg, &res, pages); err == nil {
+		if err := EnrichAuditWithLLMForCategory(ctx, llmCfg, &res, pages, resolvedCategory); err == nil {
 			res.ExtractionEngine = pdfEngine + "+llm"
 			res.LLMModel = effectiveLLMModel(llmCfg)
 		}
