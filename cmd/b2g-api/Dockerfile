@@ -12,8 +12,8 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/b2g-api ./cmd/b2g-api
 
-FROM scratch
-COPY --from=go-builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+FROM alpine:3.21
+RUN apk add --no-cache ca-certificates poppler-utils
 COPY --from=go-builder /out/b2g-api /b2g-api
 COPY --from=web-builder /src/web/out /web-dist
 ENV WEB_DIST_DIR=/web-dist

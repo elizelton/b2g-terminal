@@ -26,6 +26,7 @@ type Server struct {
 	pg         *storage.PostgresStore
 	auth       *auth.Service
 	pncpClient *pncp.Client
+	llmCfg     *pncp.LLMConfig
 	cnpjClient *enrichment.CNPJClient
 	ceisClient *enrichment.CEISClient
 	rreoClient *fiscal.RREOPaymentClient
@@ -55,6 +56,13 @@ func WithWebDistDir(dir string) Option {
 func WithPNCPClient(c *pncp.Client) Option {
 	return func(s *Server) {
 		s.pncpClient = c
+	}
+}
+
+// WithLLMConfig configura o provedor LLM estruturado para auditoria de editais.
+func WithLLMConfig(cfg *pncp.LLMConfig) Option {
+	return func(s *Server) {
+		s.llmCfg = cfg
 	}
 }
 

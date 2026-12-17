@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os/exec"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -45,20 +47,37 @@ type AuditFinding struct {
 	RiskLevel string `json:"risk_level"` // "ok" | "attention" | "unknown"
 }
 
+// StructuredEditalSummary consolida os dados estruturados extraidos do edital/TR via LLM.
+type StructuredEditalSummary struct {
+	ObjetoResumido         string   `json:"objeto_resumido,omitempty"`
+	PrazoEntregaDias       *int     `json:"prazo_entrega_dias,omitempty"`
+	PrazoEntregaTipo       string   `json:"prazo_entrega_tipo,omitempty"` // "dias_uteis" | "dias_corridos" | "imediato" | "outro"
+	FreteModalidade        string   `json:"frete_modalidade,omitempty"`   // "CIF" | "FOB" | "local" | "nao_informado"
+	AmostraExigida         *bool    `json:"amostra_exigida,omitempty"`
+	AtestadoTecnicoExigido *bool    `json:"atestado_tecnico_exigido,omitempty"`
+	PrazoPagamentoDias     *int     `json:"prazo_pagamento_dias,omitempty"`
+	GarantiaMeses          *int     `json:"garantia_meses,omitempty"`
+	HabilitacaoResumo      []string `json:"habilitacao_resumo,omitempty"`
+	AlertasCriticos        []string `json:"alertas_criticos,omitempty"`
+}
+
 // EditalAuditResult consolida o resultado da auditoria automatica de um edital no PNCP.
 type EditalAuditResult struct {
-	NumeroControlePNCP string         `json:"numero_controle_pncp"`
-	SourceDocType      string         `json:"source_doc_type"`
-	SourceDocTitle     string         `json:"source_doc_title"`
-	SourceURL          string         `json:"source_url"`
-	ContainerType      string         `json:"container_type"` // "pdf" | "zip" | "none"
-	TotalPages         int            `json:"total_pages"`
-	HasTRContent       bool           `json:"has_tr_content"`
-	FoundCount         int            `json:"found_count"`
-	Notice             string         `json:"notice,omitempty"`
-	Findings           []AuditFinding `json:"findings"`
-	Cached             bool           `json:"cached"`
-	AuditedAt          string         `json:"audited_at"`
+	NumeroControlePNCP string                   `json:"numero_controle_pncp"`
+	SourceDocType      string                   `json:"source_doc_type"`
+	SourceDocTitle     string                   `json:"source_doc_title"`
+	SourceURL          string                   `json:"source_url"`
+	ContainerType      string                   `json:"container_type"` // "pdf" | "zip" | "none"
+	TotalPages         int                      `json:"total_pages"`
+	HasTRContent       bool                     `json:"has_tr_content"`
+	FoundCount         int                      `json:"found_count"`
+	Notice             string                   `json:"notice,omitempty"`
+	ExtractionEngine   string                   `json:"extraction_engine,omitempty"`
+	LLMModel           string                   `json:"llm_model,omitempty"`
+	Structured         *StructuredEditalSummary `json:"structured,omitempty"`
+	Findings           []AuditFinding           `json:"findings"`
+	Cached             bool                     `json:"cached"`
+	AuditedAt          string                   `json:"audited_at"`
 }
 
 // FetchArquivos lista os arquivos/anexos publicados no PNCP para uma compra especifica.
@@ -128,8 +147,44 @@ func (c *Client) DownloadFileBytes(ctx context.Context, fileURL string, maxBytes
 	return nil, fmt.Errorf("download arquivo falhou apos %d tentativas: %w", c.maxRetries+1, lastErr)
 }
 
-// ExtractPDFPages extrai o texto pagina por pagina de um PDF em memoria, com protecao contra panic.
-func ExtractPDFPages(raw []byte) (pages []string, err error) {
+// ExtractPDFPages extrai o texto pagina por pagina de um PDF em memoria, priorizando pdftotext com fallback Go.
+func ExtractPDFPages(raw []byte) ([]string, error) {
+	pages, _, err := extractPDFPagesWithEngine(raw)
+	return pages, err
+}
+
+func extractPDFPagesWithEngine(raw []byte) ([]string, string, error) {
+	if len(raw) == 0 {
+		return nil, "", errors.New("conteudo PDF vazio")
+	}
+
+	if pdftotextPath, err := exec.LookPath("pdftotext"); err == nil && pdftotextPath != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+
+		cmd := exec.CommandContext(ctx, pdftotextPath, "-layout", "-enc", "UTF-8", "-", "-")
+		cmd.Stdin = bytes.NewReader(raw)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+
+		if err := cmd.Run(); err == nil {
+			rawOut := stdout.String()
+			pages := strings.Split(rawOut, "\f")
+			if len(pages) > 0 && pages[len(pages)-1] == "" && strings.HasSuffix(rawOut, "\f") {
+				pages = pages[:len(pages)-1]
+			}
+			if len(pages) > 0 {
+				return pages, "pdftotext", nil
+			}
+		}
+	}
+
+	pages, err := extractPDFPagesGo(raw)
+	return pages, "go_pdf", err
+}
+
+func extractPDFPagesGo(raw []byte) (pages []string, err error) {
 	if len(raw) == 0 {
 		return nil, errors.New("conteudo PDF vazio")
 	}
@@ -186,18 +241,24 @@ func extractSinglePDFPage(r *pdf.Reader, pageNum int) string {
 
 // ExtractPagesFromContainer detecta PDF ou ZIP por magic bytes e retorna o texto das paginas.
 func ExtractPagesFromContainer(raw []byte) (string, []string, error) {
+	containerType, _, pages, err := ExtractPagesFromContainerWithEngine(raw)
+	return containerType, pages, err
+}
+
+// ExtractPagesFromContainerWithEngine detecta PDF ou ZIP por magic bytes e retorna tipo, engine de PDF e paginas.
+func ExtractPagesFromContainerWithEngine(raw []byte) (containerType string, pdfEngine string, pages []string, err error) {
 	if bytes.HasPrefix(raw, []byte("%PDF")) {
-		pages, err := ExtractPDFPages(raw)
+		pages, engine, err := extractPDFPagesWithEngine(raw)
 		if err != nil {
-			return "pdf", nil, err
+			return "pdf", engine, nil, err
 		}
-		return "pdf", pages, nil
+		return "pdf", engine, pages, nil
 	}
 
 	if bytes.HasPrefix(raw, []byte("PK\x03\x04")) {
 		zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 		if err != nil {
-			return "zip", nil, fmt.Errorf("arquivo ZIP invalido ou corrompido: %w", err)
+			return "zip", "", nil, fmt.Errorf("arquivo ZIP invalido ou corrompido: %w", err)
 		}
 
 		var allPages []string
@@ -222,21 +283,24 @@ func ExtractPagesFromContainer(raw []byte) (string, []string, error) {
 				continue
 			}
 			pdfCount++
-			if pages, err := ExtractPDFPages(entryBytes); err == nil {
-				allPages = append(allPages, pages...)
+			if entryPages, eng, err := extractPDFPagesWithEngine(entryBytes); err == nil {
+				if pdfEngine == "" || (pdfEngine != "pdftotext" && eng == "pdftotext") {
+					pdfEngine = eng
+				}
+				allPages = append(allPages, entryPages...)
 			}
 		}
 
 		if pdfCount == 0 {
-			return "zip", nil, errors.New("nenhum arquivo PDF encontrado dentro do pacote ZIP")
+			return "zip", "", nil, errors.New("nenhum arquivo PDF encontrado dentro do pacote ZIP")
 		}
 		if len(allPages) == 0 {
-			return "zip", nil, errors.New("nao foi possivel extrair paginas dos PDFs contidos no ZIP")
+			return "zip", pdfEngine, nil, errors.New("nao foi possivel extrair paginas dos PDFs contidos no ZIP")
 		}
-		return "zip", allPages, nil
+		return "zip", pdfEngine, allPages, nil
 	}
 
-	return "none", nil, errors.New("formato de documento nao suportado (esperado PDF ou ZIP contendo PDF)")
+	return "none", "", nil, errors.New("formato de documento nao suportado (esperado PDF ou ZIP contendo PDF)")
 }
 
 type auditSpec struct {
@@ -500,12 +564,239 @@ func foldASCII(s string) string {
 	return multiSpaceRe.ReplaceAllString(strings.TrimSpace(folded), " ")
 }
 
+// AuditEditalPages executa a auditoria deterministica sobre as paginas extraidas e detecta PDFs escaneados.
+func AuditEditalPages(pages []string) EditalAuditResult {
+	findings := AnalyzeEditalPages(pages)
+	foundCount := 0
+	for _, f := range findings {
+		if f.Found {
+			foundCount++
+		}
+	}
+
+	hasTRContent := foundCount > 0 || len(pages) > 2
+	notice := ""
+
+	if len(pages) > 0 && avgNonSpaceChars(pages) < 40 && foundCount == 0 {
+		hasTRContent = false
+		notice = "O PDF parece ser um documento escaneado (imagem sem camada de texto). Não foi possível extrair o texto automaticamente; consulte o arquivo original no portal."
+	} else if len(pages) <= 2 && foundCount == 0 {
+		hasTRContent = false
+		notice = "O anexo disponível no PNCP parece ser um ato/aviso resumido sem Termo de Referência completo. Consulte o documento integral no portal do órgão."
+	}
+
+	return EditalAuditResult{
+		TotalPages:   len(pages),
+		HasTRContent: hasTRContent,
+		FoundCount:   foundCount,
+		Notice:       notice,
+		Findings:     findings,
+	}
+}
+
+func countNonSpaceChars(s string) int {
+	n := 0
+	for _, r := range s {
+		if !unicode.IsSpace(r) {
+			n++
+		}
+	}
+	return n
+}
+
+func totalNonSpaceChars(pages []string) int {
+	total := 0
+	for _, p := range pages {
+		total += countNonSpaceChars(p)
+	}
+	return total
+}
+
+func avgNonSpaceChars(pages []string) float64 {
+	if len(pages) == 0 {
+		return 0
+	}
+	return float64(totalNonSpaceChars(pages)) / float64(len(pages))
+}
+
+func hasSufficientTextForLLM(pages []string) bool {
+	if len(pages) == 0 {
+		return false
+	}
+	total := totalNonSpaceChars(pages)
+	return avgNonSpaceChars(pages) >= 40 || total >= 200
+}
+
+type scoredPage struct {
+	pageNum int
+	text    string
+	score   int
+}
+
+var llmPageKeywords = []struct {
+	term   string
+	weight int
+}{
+	{"termo de referencia", 30},
+	{"anexo i", 25},
+	{"anexo 1", 25},
+	{"habilitacao", 22},
+	{"qualificacao tecnica", 25},
+	{"prazo de entrega", 22},
+	{"prazo para entrega", 22},
+	{"prazo maximo de entrega", 22},
+	{"local de entrega", 22},
+	{"locais de entrega", 22},
+	{"endereco de entrega", 20},
+	{"almoxarifado", 18},
+	{"frete", 15},
+	{"cif", 12},
+	{"fob", 12},
+	{"amostra", 20},
+	{"prova de conceito", 18},
+	{"atestado", 20},
+	{"capacidade tecnica", 22},
+	{"prazo de pagamento", 20},
+	{"condicoes de pagamento", 18},
+	{"pagamento", 12},
+	{"garantia", 18},
+	{"validade", 15},
+	{"objeto", 8},
+}
+
+// SelectRelevantPagesForLLM pontua e seleciona as paginas mais relevantes do edital/TR dentro do limite de paginas e caracteres.
+func SelectRelevantPagesForLLM(pages []string, maxPages int, maxChars int) string {
+	if maxPages <= 0 {
+		maxPages = 10
+	}
+	if maxChars <= 0 {
+		maxChars = 28000
+	}
+	if len(pages) == 0 {
+		return ""
+	}
+
+	candidates := make([]scoredPage, 0, len(pages))
+	for i, raw := range pages {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		folded := foldASCII(trimmed)
+		score := 0
+		for _, kw := range llmPageKeywords {
+			if strings.Contains(folded, kw.term) {
+				score += kw.weight
+			}
+		}
+		if tocDotsRe.MatchString(trimmed) {
+			score -= 15
+		}
+		if nonSpace := countNonSpaceChars(trimmed); nonSpace >= 200 {
+			score += 5
+		}
+		candidates = append(candidates, scoredPage{
+			pageNum: i + 1,
+			text:    trimmed,
+			score:   score,
+		})
+	}
+	if len(candidates) == 0 {
+		return ""
+	}
+
+	var selected []scoredPage
+	selectedSet := make(map[int]bool, maxPages)
+
+	// Sempre inclui a pagina 1 (cabecalho/objeto) se nao vazia.
+	if candidates[0].pageNum == 1 {
+		selected = append(selected, candidates[0])
+		selectedSet[1] = true
+	}
+
+	rest := make([]scoredPage, 0, len(candidates))
+	for _, c := range candidates {
+		if !selectedSet[c.pageNum] {
+			rest = append(rest, c)
+		}
+	}
+	sort.Slice(rest, func(i, j int) bool {
+		if rest[i].score != rest[j].score {
+			return rest[i].score > rest[j].score
+		}
+		return rest[i].pageNum < rest[j].pageNum
+	})
+
+	for _, c := range rest {
+		if len(selected) >= maxPages {
+			break
+		}
+		selected = append(selected, c)
+	}
+
+	// Ordena pelo numero original da pagina.
+	sort.Slice(selected, func(i, j int) bool {
+		return selected[i].pageNum < selected[j].pageNum
+	})
+
+	var sb strings.Builder
+	for _, p := range selected {
+		header := fmt.Sprintf("=== PAGINA %d ===\n", p.pageNum)
+		footer := "\n\n"
+		block := header + p.text + footer
+		if sb.Len()+len(block) <= maxChars {
+			sb.WriteString(block)
+			continue
+		}
+		remaining := maxChars - sb.Len() - len(header) - len(footer)
+		if remaining > 0 && (sb.Len() == 0 || remaining >= 200) {
+			sb.WriteString(header)
+			sb.WriteString(truncateUTF8Bytes(p.text, remaining))
+			sb.WriteString(footer)
+		}
+		break
+	}
+
+	return sb.String()
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(maxBytes)
+	for _, r := range s {
+		rLen := len(string(r))
+		if b.Len()+rLen > maxBytes {
+			break
+		}
+		b.WriteRune(r)
+	}
+	return strings.TrimSpace(b.String())
+}
+
 // DownloadAndAuditEdital busca os anexos no PNCP, baixa o melhor documento (TR/Edital) e audita as clausulas.
 func DownloadAndAuditEdital(ctx context.Context, client *Client, numeroControle string) (EditalAuditResult, error) {
+	res, err := DownloadAndAuditEditalWithLLM(ctx, client, nil, numeroControle)
+	if err != nil {
+		return EditalAuditResult{}, err
+	}
+	if res == nil {
+		return EditalAuditResult{}, nil
+	}
+	return *res, nil
+}
+
+// DownloadAndAuditEditalWithLLM busca os anexos no PNCP, executa auditoria deterministica e enriquece via LLM quando configurado.
+func DownloadAndAuditEditalWithLLM(ctx context.Context, client *Client, llmCfg *LLMConfig, numeroControle string) (*EditalAuditResult, error) {
 	numeroControle = strings.TrimSpace(numeroControle)
 	cnpj, ano, seq, err := ParseNumeroControlePNCP(numeroControle)
 	if err != nil {
-		return EditalAuditResult{}, err
+		return nil, err
 	}
 	if client == nil {
 		client = NewClient()
@@ -513,12 +804,12 @@ func DownloadAndAuditEdital(ctx context.Context, client *Client, numeroControle 
 
 	arquivos, err := client.FetchArquivos(ctx, cnpj, ano, seq)
 	if err != nil {
-		return EditalAuditResult{}, fmt.Errorf("fetch arquivos pncp: %w", err)
+		return nil, fmt.Errorf("fetch arquivos pncp: %w", err)
 	}
 
 	auditedAt := time.Now().UTC().Format(time.RFC3339)
 	if len(arquivos) == 0 {
-		return EditalAuditResult{
+		return &EditalAuditResult{
 			NumeroControlePNCP: numeroControle,
 			ContainerType:      "none",
 			TotalPages:         0,
@@ -533,7 +824,7 @@ func DownloadAndAuditEdital(ctx context.Context, client *Client, numeroControle 
 
 	best, ok := selectBestArquivo(arquivos)
 	if !ok {
-		return EditalAuditResult{
+		return &EditalAuditResult{
 			NumeroControlePNCP: numeroControle,
 			ContainerType:      "none",
 			TotalPages:         0,
@@ -549,43 +840,32 @@ func DownloadAndAuditEdital(ctx context.Context, client *Client, numeroControle 
 	fileURL := resolveArquivoURL(client, best)
 	raw, err := client.DownloadFileBytes(ctx, fileURL, defaultMaxFileBytes)
 	if err != nil {
-		return EditalAuditResult{}, fmt.Errorf("download arquivo edital: %w", err)
+		return nil, fmt.Errorf("download arquivo edital: %w", err)
 	}
 
-	containerType, pages, err := ExtractPagesFromContainer(raw)
+	containerType, pdfEngine, pages, err := ExtractPagesFromContainerWithEngine(raw)
 	if err != nil {
-		return EditalAuditResult{}, err
+		return nil, err
 	}
 
-	findings := AnalyzeEditalPages(pages)
-	foundCount := 0
-	for _, f := range findings {
-		if f.Found {
-			foundCount++
+	res := AuditEditalPages(pages)
+	res.NumeroControlePNCP = numeroControle
+	res.SourceDocType = strings.TrimSpace(best.TipoDocumentoNome)
+	res.SourceDocTitle = strings.TrimSpace(best.Titulo)
+	res.SourceURL = fileURL
+	res.ContainerType = containerType
+	res.ExtractionEngine = pdfEngine + "+regex"
+	res.Cached = false
+	res.AuditedAt = auditedAt
+
+	if llmCfg != nil && llmCfg.Enabled() && hasSufficientTextForLLM(pages) {
+		if err := EnrichAuditWithLLM(ctx, llmCfg, &res, pages); err == nil {
+			res.ExtractionEngine = pdfEngine + "+llm"
+			res.LLMModel = effectiveLLMModel(llmCfg)
 		}
 	}
 
-	hasTRContent := foundCount > 0 || len(pages) > 2
-	notice := ""
-	if len(pages) <= 2 && foundCount == 0 {
-		hasTRContent = false
-		notice = "O anexo disponível no PNCP parece ser um ato/aviso resumido sem Termo de Referência completo. Consulte o documento integral no portal do órgão."
-	}
-
-	return EditalAuditResult{
-		NumeroControlePNCP: numeroControle,
-		SourceDocType:      strings.TrimSpace(best.TipoDocumentoNome),
-		SourceDocTitle:     strings.TrimSpace(best.Titulo),
-		SourceURL:          fileURL,
-		ContainerType:      containerType,
-		TotalPages:         len(pages),
-		HasTRContent:       hasTRContent,
-		FoundCount:         foundCount,
-		Notice:             notice,
-		Findings:           findings,
-		Cached:             false,
-		AuditedAt:          auditedAt,
-	}, nil
+	return &res, nil
 }
 
 func selectBestArquivo(arquivos []ArquivoRaw) (ArquivoRaw, bool) {

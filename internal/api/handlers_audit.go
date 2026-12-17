@@ -28,6 +28,10 @@ func (s *Server) handleTenderAudit(w http.ResponseWriter, r *http.Request) {
 		if rec, err := s.pg.GetEditalAudit(r.Context(), nc); err == nil && rec != nil {
 			var findings []pncp.AuditFinding
 			if err := json.Unmarshal(rec.FindingsJSON, &findings); err == nil {
+				var structured *pncp.StructuredEditalSummary
+				if rawStruct := strings.TrimSpace(string(rec.StructuredJSON)); rawStruct != "" && rawStruct != "null" {
+					_ = json.Unmarshal(rec.StructuredJSON, &structured)
+				}
 				writeJSON(w, http.StatusOK, pncp.EditalAuditResult{
 					NumeroControlePNCP: rec.NumeroControlePNCP,
 					SourceDocType:      rec.SourceDocType,
@@ -38,6 +42,9 @@ func (s *Server) handleTenderAudit(w http.ResponseWriter, r *http.Request) {
 					HasTRContent:       rec.HasTRContent,
 					FoundCount:         rec.FoundCount,
 					Notice:             rec.Notice,
+					ExtractionEngine:   rec.ExtractionEngine,
+					LLMModel:           rec.LLMModel,
+					Structured:         structured,
 					Findings:           findings,
 					Cached:             true,
 					AuditedAt:          rec.AuditedAt.UTC().Format(time.RFC3339),
@@ -52,7 +59,7 @@ func (s *Server) handleTenderAudit(w http.ResponseWriter, r *http.Request) {
 		client = pncp.NewClient()
 	}
 
-	res, err := pncp.DownloadAndAuditEdital(r.Context(), client, nc)
+	res, err := pncp.DownloadAndAuditEditalWithLLM(r.Context(), client, s.llmCfg, nc)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
@@ -60,6 +67,10 @@ func (s *Server) handleTenderAudit(w http.ResponseWriter, r *http.Request) {
 
 	if s.pg != nil {
 		if rawFindings, err := json.Marshal(res.Findings); err == nil {
+			var rawStructured []byte
+			if res.Structured != nil {
+				rawStructured, _ = json.Marshal(res.Structured)
+			}
 			_ = s.pg.UpsertEditalAudit(r.Context(), storage.EditalAuditRecord{
 				NumeroControlePNCP: res.NumeroControlePNCP,
 				SourceDocType:      res.SourceDocType,
@@ -71,6 +82,9 @@ func (s *Server) handleTenderAudit(w http.ResponseWriter, r *http.Request) {
 				FoundCount:         res.FoundCount,
 				Notice:             res.Notice,
 				FindingsJSON:       rawFindings,
+				ExtractionEngine:   res.ExtractionEngine,
+				LLMModel:           res.LLMModel,
+				StructuredJSON:     rawStructured,
 			})
 		}
 	}
