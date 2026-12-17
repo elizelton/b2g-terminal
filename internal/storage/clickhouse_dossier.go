@@ -135,19 +135,46 @@ func (s *ClickHouseStore) QueryOrganHistory(ctx context.Context, orgaoCNPJ strin
 		LIMIT 3
 		FORMAT JSONEachRow`, cnpjSafe)
 
-	if out, err := s.Exec(ctx, winnersSQL); err == nil {
-		sc := bufio.NewScanner(strings.NewReader(out))
-		for sc.Scan() {
-			line := strings.TrimSpace(sc.Text())
-			if line == "" {
-				continue
-			}
-			var c CompetitorSummary
-			if err := json.Unmarshal([]byte(line), &c); err == nil {
-				stats.TopWinners = append(stats.TopWinners, c)
-			}
-		}
+	stats.TopWinners = s.queryTopWinners(ctx, winnersSQL)
+
+	if len(stats.TopWinners) == 0 {
+		contratosSQL := fmt.Sprintf(`
+			SELECT
+				cnpj_fornecedor AS cnpj_vencedor,
+				anyLast(razao_social_fornecedor) AS razao_social,
+				toUInt8(0) AS is_me_epp,
+				toUInt64(count()) AS itens_ganhos,
+				round(sum(valor_global), 2) AS valor_total,
+				toUInt64(uniqExact(uf)) AS ufs_atuacao
+			FROM pncp_contratos FINAL
+			WHERE orgao_cnpj = '%s'
+				AND length(cnpj_fornecedor) = 14
+			GROUP BY cnpj_fornecedor
+			ORDER BY valor_total DESC, itens_ganhos DESC
+			LIMIT 3
+			FORMAT JSONEachRow`, cnpjSafe)
+		stats.TopWinners = s.queryTopWinners(ctx, contratosSQL)
 	}
 
 	return stats, nil
+}
+
+func (s *ClickHouseStore) queryTopWinners(ctx context.Context, sql string) []CompetitorSummary {
+	winners := []CompetitorSummary{}
+	out, err := s.Exec(ctx, sql)
+	if err != nil {
+		return winners
+	}
+	sc := bufio.NewScanner(strings.NewReader(out))
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		var c CompetitorSummary
+		if err := json.Unmarshal([]byte(line), &c); err == nil {
+			winners = append(winners, c)
+		}
+	}
+	return winners
 }
