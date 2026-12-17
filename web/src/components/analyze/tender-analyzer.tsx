@@ -57,6 +57,7 @@ import {
   type DecisionStatus,
   type EditalAuditResult,
   type EnrichedCompetitor,
+  type ItemPriceReference,
   type StructuredEditalSummary,
 } from "@/lib/api";
 import {
@@ -852,6 +853,14 @@ export function TenderAnalyzer() {
     [decisionsQuery.data, tenderId],
   );
 
+  const priceRefByItem = useMemo(() => {
+    const map = new Map<number, ItemPriceReference>();
+    for (const ref of dossierQuery.data?.price_references ?? []) {
+      map.set(ref.numero_item, ref);
+    }
+    return map;
+  }, [dossierQuery.data?.price_references]);
+
   useEffect(() => {
     setStep(1);
     setItemSearch("");
@@ -1273,61 +1282,99 @@ export function TenderAnalyzer() {
                       <TableHead>Descrição</TableHead>
                       <TableHead className="text-right">Qtd.</TableHead>
                       <TableHead className="text-right">Unit. Est.</TableHead>
+                      <TableHead className="text-right">Ref. Histórica (p50)</TableHead>
                       <TableHead className="text-right">Total</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {filteredItems.map((it) => (
-                      <TableRow key={it.item_key}>
-                        <TableCell className="font-mono-num text-text-muted">
-                          {it.numero_item}
-                        </TableCell>
-                        <TableCell className="max-w-[340px]">
-                          <div className="line-clamp-2 text-[12px] text-text-primary">
-                            {it.descricao}
-                          </div>
-                          {it.is_me_epp_exclusivo === 1 ||
-                          it.is_cota_reservada === 1 ||
-                          it.orcamento_sigiloso === 1 ||
-                          it.codigo_catmat ? (
-                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                              {it.is_me_epp_exclusivo === 1 ? (
-                                <Badge variant="positive" className="px-1.5 py-0 text-[10px]">
-                                  Exclusivo ME/EPP
-                                </Badge>
-                              ) : null}
-                              {it.is_cota_reservada === 1 ? (
-                                <Badge variant="positive" className="px-1.5 py-0 text-[10px]">
-                                  Cota ME/EPP
-                                </Badge>
-                              ) : null}
-                              {it.orcamento_sigiloso === 1 ? (
-                                <Badge variant="warning" className="px-1.5 py-0 text-[10px]">
-                                  Sigiloso
-                                </Badge>
-                              ) : null}
-                              {it.codigo_catmat ? (
-                                <Link
-                                  href={`/prices/?catmat=${encodeURIComponent(it.codigo_catmat)}&uf=${encodeURIComponent(tender.uf)}`}
-                                  className="inline-flex items-center gap-1 font-mono-num text-[10px] text-action hover:underline"
-                                >
-                                  CATMAT {it.codigo_catmat} · Ver curva <ArrowUpRight size={10} />
-                                </Link>
-                              ) : null}
+                    {filteredItems.map((it) => {
+                      const ref = priceRefByItem.get(it.numero_item);
+                      return (
+                        <TableRow key={it.item_key}>
+                          <TableCell className="font-mono-num text-text-muted">
+                            {it.numero_item}
+                          </TableCell>
+                          <TableCell className="max-w-[340px]">
+                            <div className="line-clamp-2 text-[12px] text-text-primary">
+                              {it.descricao}
                             </div>
-                          ) : null}
-                        </TableCell>
-                        <TableCell className="text-right font-mono-num text-[12px] text-text-secondary">
-                          {formatInteger(it.quantidade)} {it.unidade_medida}
-                        </TableCell>
-                        <TableCell className="text-right font-mono-num text-[12px]">
-                          {formatBRL(it.valor_unitario_estimado)}
-                        </TableCell>
-                        <TableCell className="text-right font-mono-num text-[12px] font-medium">
-                          {formatCompactBRL(it.valor_total_estimado)}
-                        </TableCell>
-                      </TableRow>
-                    ))}
+                            {it.is_me_epp_exclusivo === 1 ||
+                            it.is_cota_reservada === 1 ||
+                            it.orcamento_sigiloso === 1 ||
+                            it.codigo_catmat ? (
+                              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                {it.is_me_epp_exclusivo === 1 ? (
+                                  <Badge variant="positive" className="px-1.5 py-0 text-[10px]">
+                                    Exclusivo ME/EPP
+                                  </Badge>
+                                ) : null}
+                                {it.is_cota_reservada === 1 ? (
+                                  <Badge variant="positive" className="px-1.5 py-0 text-[10px]">
+                                    Cota ME/EPP
+                                  </Badge>
+                                ) : null}
+                                {it.orcamento_sigiloso === 1 ? (
+                                  <Badge variant="warning" className="px-1.5 py-0 text-[10px]">
+                                    Sigiloso
+                                  </Badge>
+                                ) : null}
+                                {it.codigo_catmat ? (
+                                  <Link
+                                    href={`/prices/?catmat=${encodeURIComponent(it.codigo_catmat)}&uf=${encodeURIComponent(tender.uf)}`}
+                                    className="inline-flex items-center gap-1 font-mono-num text-[10px] text-action hover:underline"
+                                  >
+                                    CATMAT {it.codigo_catmat} · Ver curva <ArrowUpRight size={10} />
+                                  </Link>
+                                ) : null}
+                              </div>
+                            ) : null}
+                          </TableCell>
+                          <TableCell className="text-right font-mono-num text-[12px] text-text-secondary">
+                            {formatInteger(it.quantidade)} {it.unidade_medida}
+                          </TableCell>
+                          <TableCell className="text-right font-mono-num text-[12px]">
+                            {formatBRL(it.valor_unitario_estimado)}
+                          </TableCell>
+                          <TableCell className="text-right text-[12px]">
+                            {ref ? (
+                              <div className="flex flex-col items-end whitespace-nowrap">
+                                <span
+                                  className="font-mono-num font-medium text-text-primary"
+                                  title={`Faixa p25–p75: ${formatBRL(ref.p25)} – ${formatBRL(ref.p75)} (${ref.sample_count} amostras)`}
+                                >
+                                  {formatBRL(ref.median)}
+                                </span>
+                                <span className="font-mono-num text-[11px] text-text-muted">
+                                  {it.valor_unitario_estimado > 0 ? (
+                                    <>
+                                      {ref.delta_vs_estimated_pct >= 5 ? (
+                                        <span className="text-positive">
+                                          Est. +{Math.round(ref.delta_vs_estimated_pct)}%
+                                        </span>
+                                      ) : ref.delta_vs_estimated_pct <= -10 ? (
+                                        <span className="text-warning">
+                                          Est. {Math.round(ref.delta_vs_estimated_pct)}%
+                                        </span>
+                                      ) : (
+                                        <span>Na média</span>
+                                      )}
+                                      {" · "}
+                                    </>
+                                  ) : null}
+                                  {ref.sample_count}x{" "}
+                                  {ref.match_source === "catmat" ? "CATMAT" : "Texto"}
+                                </span>
+                              </div>
+                            ) : (
+                              <span className="font-mono-num text-text-muted">—</span>
+                            )}
+                          </TableCell>
+                          <TableCell className="text-right font-mono-num text-[12px] font-medium">
+                            {formatCompactBRL(it.valor_total_estimado)}
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
                   </TableBody>
                 </Table>
               </div>

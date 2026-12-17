@@ -140,6 +140,7 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /api/v1/tenders/audit", s.protect(http.HandlerFunc(s.handleTenderAudit), allRoles...))
 	s.mux.Handle("POST /api/v1/tenders/compare", s.protect(http.HandlerFunc(s.handleCompareTenders), allRoles...))
 	s.mux.Handle("GET /api/v1/prices/curve", s.protect(http.HandlerFunc(s.handlePriceCurve), allRoles...))
+	s.mux.Handle("GET /api/v1/prices/search", s.protect(http.HandlerFunc(s.handlePriceSearchByText), allRoles...))
 	s.mux.Handle("GET /api/v1/competitors/{cnpj}", s.protect(http.HandlerFunc(s.handleCompetitor), allRoles...))
 	s.mux.Handle("GET /api/v1/organs/{codigo_ibge}/fiscal", s.protect(http.HandlerFunc(s.handleOrganFiscal), allRoles...))
 	s.mux.Handle("GET /api/v1/pre-edital/expiring", s.protect(http.HandlerFunc(s.handleExpiringContracts), allRoles...))

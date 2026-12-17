@@ -43,6 +43,43 @@ func (s *Server) handlePriceCurve(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type PriceSearchResponse struct {
+	Query     string                      `json:"query"`
+	UF        string                      `json:"uf"`
+	Found     bool                        `json:"found"`
+	Reference *storage.ItemPriceReference `json:"reference"`
+	QueryMS   float64                     `json:"query_ms"`
+}
+
+func (s *Server) handlePriceSearchByText(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if len([]rune(q)) < 3 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "parametro q obrigatorio (minimo 3 caracteres)"})
+		return
+	}
+	if s.ch == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "clickhouse indisponivel"})
+		return
+	}
+	uf := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("uf")))
+
+	start := time.Now()
+	ref, err := s.ch.SearchPriceByText(r.Context(), q, uf)
+	elapsedMS := float64(time.Since(start).Microseconds()) / 1000.0
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, PriceSearchResponse{
+		Query:     q,
+		UF:        uf,
+		Found:     ref != nil,
+		Reference: ref,
+		QueryMS:   elapsedMS,
+	})
+}
+
 type CompetitorResponse struct {
 	CNPJ      string                    `json:"cnpj"`
 	Historico storage.CompetitorSummary `json:"historico_pncp"`
