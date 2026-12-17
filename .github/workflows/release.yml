@@ -10,6 +10,10 @@ permissions:
   contents: read
   packages: write
 
+concurrency:
+  group: release-deploy-main
+  cancel-in-progress: false
+
 jobs:
   publish-images:
     name: Build & Push Container Images
@@ -54,3 +58,60 @@ jobs:
             docker push "${IMAGE}:${GIT_SHA}"
             docker push "${IMAGE}:latest"
           done
+
+  deploy-vps:
+    name: Deploy to VPS
+    needs: publish-images
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check VPS deploy secrets
+        id: check_secrets
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          if [ -z "$VPS_HOST" ] || [ -z "$VPS_USER" ] || [ -z "$VPS_SSH_KEY" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Deploy automatico ignorado: cadastre os secrets VPS_HOST, VPS_USER e VPS_SSH_KEY no repositorio para habilitar o deploy pos-merge."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy b2g-api on VPS via SSH
+        if: steps.check_secrets.outputs.configured == 'true'
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_APP_DIR: ${{ secrets.VPS_APP_DIR }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_ACTOR: ${{ github.actor }}
+          REPO_LOWER: ${{ github.repository }}
+          GIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          SSH_PORT="${VPS_PORT:-22}"
+          APP_DIR="${VPS_APP_DIR:-/opt/b2g-terminal}"
+          REPO_LOWER="$(echo "$REPO_LOWER" | tr '[:upper:]' '[:lower:]')"
+          IMAGE_REF="ghcr.io/${REPO_LOWER}/b2g-api:${GIT_SHA}"
+
+          mkdir -p "$HOME/.ssh"
+          chmod 700 "$HOME/.ssh"
+          printf '%s\n' "$VPS_SSH_KEY" > "$HOME/.ssh/deploy_key"
+          chmod 600 "$HOME/.ssh/deploy_key"
+          trap 'rm -f "$HOME/.ssh/deploy_key"' EXIT
+
+          # Autentica no GHCR via stdin (sem expor token em argv)
+          printf '%s' "$GHCR_TOKEN" | ssh -i "$HOME/.ssh/deploy_key" -p "$SSH_PORT" \
+            -o StrictHostKeyChecking=accept-new -o BatchMode=yes \
+            "${VPS_USER}@${VPS_HOST}" \
+            "docker login ghcr.io -u '${GHCR_ACTOR}' --password-stdin > /dev/null"
+
+          # Atualiza repositorio e executa o script de deploy idempotente com a imagem recem-publicada
+          ssh -i "$HOME/.ssh/deploy_key" -p "$SSH_PORT" \
+            -o StrictHostKeyChecking=accept-new -o BatchMode=yes \
+            "${VPS_USER}@${VPS_HOST}" \
+            "set -euo pipefail; cd '${APP_DIR}'; git fetch origin main && git checkout main && git pull --ff-only origin main; IMAGE_REF='${IMAGE_REF}' APP_DIR='${APP_DIR}' bash '${APP_DIR}/infra/scripts/deploy-vps.sh'"
