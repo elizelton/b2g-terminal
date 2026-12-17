@@ -656,3 +656,44 @@ func TestLoadLLMConfigFromEnv(t *testing.T) {
 		t.Fatalf("config customizada inesperada: %+v", customCfg)
 	}
 }
+
+func TestSelectRelevantPagesForLLM_RealHeadingAndPriorityBudget(t *testing.T) {
+	pages := make([]string, 37)
+	filler := strings.Repeat("Clausula padrao do edital com     muitos    espacos   duplicados. ", 35)
+	for i := range pages {
+		pages[i] = filler
+	}
+	pages[0] = "PREGAO ELETRONICO 69/2026\nAquisicao de Bandeiras Oficiais.\n" + filler
+	// P02 menciona "Termo de Referencia (Anexo I)" no meio de um paragrafo (NAO e inicio real do TR).
+	pages[1] = "1.10. O fornecimento devera seguir conforme o Termo de Referencia (Anexo I) e a Minuta do Contrato.\n" + filler
+	// P09: Habilitacao real
+	pages[8] = "7. DA HABILITACAO\n7.1. Regularidade fiscal e trabalhista.\n" + filler
+	// P18..P25: Anexo I / Termo de Referencia real com itens na P21
+	pages[17] = "ANEXO I\nCONDICOES GERAIS, ESPECIFICACOES E QUANTITATIVOS\nTERMO DE REFERENCIA\nSecretaria de Governo."
+	pages[20] = "ITEM 3 - BANDEIRA OFICIAL MUNICIPAL 1,35x1,93m - QTD 50 - R$ 478,41 - TOTAL R$ 23.920,50"
+	// P30..P32: Anexo IV / Contrato de Fornecimento (sem a palavra "Minuta")
+	pages[29] = "ANEXO IV\nCONTRATO DE FORNECIMENTO QUE ENTRE SI CELEBRAM O MUNICIPIO DE CARAMBEI E A EMPRESA..."
+	pages[30] = "CLAUSULA QUINTA - PAGAMENTO\n5.1. O pagamento devera ser efetuado num prazo de 30 dias contados da entrega."
+	pages[31] = "6.1.12. Os produtos deverao ser entregues no local indicado, sendo de responsabilidade da contratada o transporte e frete."
+
+	// Budget propositalmente apertado (14k chars): TR (P18..P25) e Contrato (P30..P32) devem ser preservados.
+	got := SelectRelevantPagesForLLM(pages, 18, 14000)
+
+	for _, mustHave := range []string{
+		"=== PAGINA 18 ===",
+		"=== PAGINA 21 ===",
+		"BANDEIRA OFICIAL MUNICIPAL",
+		"=== PAGINA 30 ===",
+		"=== PAGINA 31 ===",
+		"prazo de 30 dias",
+		"=== PAGINA 32 ===",
+		"responsabilidade da contratada o transporte",
+	} {
+		if !strings.Contains(got, mustHave) {
+			t.Fatalf("esperado %q no recorte priorizado; obtido (len=%d):\n%s", mustHave, len(got), got[:min(len(got), 1200)])
+		}
+	}
+	if strings.Contains(got, "     muitos    espacos") {
+		t.Fatalf("esperado espacos horizontais compactados no recorte")
+	}
+}
