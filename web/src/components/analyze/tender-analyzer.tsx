@@ -55,6 +55,7 @@ import {
   type DecisionStatus,
   type EditalAuditResult,
   type EnrichedCompetitor,
+  type StructuredEditalSummary,
 } from "@/lib/api";
 import {
   formatBRL,
@@ -185,6 +186,154 @@ function paymentExecutionBadgeVariant(pct: number): "positive" | "warning" | "cr
   return "critical";
 }
 
+function formatEngineBadge(
+  engine?: string,
+  llmModel?: string,
+): { label: string; isLlm: boolean } | null {
+  const normalized = engine?.trim();
+  if (!normalized) return null;
+  if (normalized.includes("+llm")) {
+    const rawModel = llmModel?.trim() || "";
+    const shortModel = rawModel
+      ? rawModel.split("/").filter(Boolean).pop() || "IA"
+      : "IA";
+    return { label: `Estruturado · ${shortModel}`, isLlm: true };
+  }
+  return { label: "Leitura Local", isLlm: false };
+}
+
+function formatEntregaSummary(dias?: number | null, tipo?: string): string | null {
+  const normTipo = tipo?.trim().toLowerCase() || "";
+  if (normTipo === "imediato") return "Imediato";
+  if (dias !== undefined && dias !== null) {
+    if (
+      normTipo.includes("util") ||
+      normTipo.includes("útil") ||
+      normTipo.includes("uteis")
+    ) {
+      return `${dias} ${dias === 1 ? "dia útil" : "dias úteis"}`;
+    }
+    if (normTipo.includes("corrid")) {
+      return `${dias} ${dias === 1 ? "dia corrido" : "dias corridos"}`;
+    }
+    return `${dias} ${dias === 1 ? "dia" : "dias"}`;
+  }
+  return null;
+}
+
+function formatFreteSummary(modalidade?: string): string | null {
+  const raw = modalidade?.trim() || "";
+  const norm = raw.toLowerCase();
+  if (!norm || norm === "nao_informado") return null;
+  if (norm === "cif") return "Frete CIF";
+  if (norm === "fob") return "Frete FOB";
+  if (norm === "entrega_local" || norm === "local") return "Entrega local";
+  return `Frete ${raw}`;
+}
+
+function StructuredAuditSummary({
+  structured,
+}: {
+  structured: StructuredEditalSummary;
+}) {
+  const objeto = structured.objeto_resumido?.trim() || "";
+  const entrega = formatEntregaSummary(
+    structured.prazo_entrega_dias,
+    structured.prazo_entrega_tipo,
+  );
+  const frete = formatFreteSummary(structured.frete_modalidade);
+  const hasAmostra = structured.amostra_exigida != null;
+  const hasAtestado = structured.atestado_tecnico_exigido != null;
+  const hasPagamento = structured.prazo_pagamento_dias != null;
+  const hasGarantia = structured.garantia_meses != null;
+  const alertas = (structured.alertas_criticos ?? [])
+    .map((item) => item.trim())
+    .filter(Boolean);
+  const habilitacao = (structured.habilitacao_resumo ?? [])
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+  const hasChips = Boolean(
+    entrega || frete || hasAmostra || hasAtestado || hasPagamento || hasGarantia,
+  );
+
+  if (!objeto && !hasChips && alertas.length === 0 && habilitacao.length === 0) {
+    return null;
+  }
+
+  return (
+    <div className="flex flex-col gap-2.5 rounded-md border border-border-default bg-canvas p-3">
+      <div className="text-[11px] font-medium uppercase tracking-wider text-text-muted">
+        Resumo Estruturado
+      </div>
+
+      {objeto ? (
+        <p className="text-[12px] leading-relaxed text-text-secondary">{objeto}</p>
+      ) : null}
+
+      {hasChips ? (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {entrega ? <Badge variant="neutral">Entrega: {entrega}</Badge> : null}
+          {frete ? <Badge variant="neutral">{frete}</Badge> : null}
+          {hasAmostra ? (
+            <Badge variant={structured.amostra_exigida ? "warning" : "positive"}>
+              {structured.amostra_exigida ? "Exige amostra" : "Sem amostra"}
+            </Badge>
+          ) : null}
+          {hasAtestado ? (
+            <Badge
+              variant={
+                structured.atestado_tecnico_exigido ? "warning" : "positive"
+              }
+            >
+              {structured.atestado_tecnico_exigido
+                ? "Exige atestado"
+                : "Sem atestado"}
+            </Badge>
+          ) : null}
+          {hasPagamento ? (
+            <Badge variant="neutral">Pagto {structured.prazo_pagamento_dias}d</Badge>
+          ) : null}
+          {hasGarantia ? (
+            <Badge variant="neutral">Garantia {structured.garantia_meses}m</Badge>
+          ) : null}
+        </div>
+      ) : null}
+
+      {alertas.length > 0 ? (
+        <div className="flex items-start gap-2 rounded-md border border-warning/30 bg-warning/10 px-2.5 py-2 text-[12px]">
+          <AlertTriangle
+            size={14}
+            strokeWidth={1.5}
+            className="mt-0.5 shrink-0 text-warning"
+          />
+          <ul className="flex flex-col gap-0.5 text-text-primary">
+            {alertas.map((alerta, idx) => (
+              <li key={idx} className="leading-snug">
+                {alerta}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {habilitacao.length > 0 ? (
+        <div className="flex flex-col gap-1 border-t border-border-default/70 pt-2 text-[11px]">
+          <span className="font-medium text-text-secondary">Habilitação chave:</span>
+          <ul className="flex flex-wrap gap-x-3 gap-y-1 text-text-secondary">
+            {habilitacao.map((item, idx) => (
+              <li key={idx} className="flex items-center gap-1.5">
+                <span className="h-1 w-1 shrink-0 rounded-full bg-text-muted" />
+                <span>{item}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function EditalAuditCard({
   numeroControle,
   audit,
@@ -241,6 +390,9 @@ function EditalAuditCard({
     audit?.source_url && /^https?:\/\//i.test(audit.source_url.trim())
       ? audit.source_url.trim()
       : "";
+  const engineBadge = audit
+    ? formatEngineBadge(audit.extraction_engine, audit.llm_model)
+    : null;
 
   return (
     <Card>
@@ -254,6 +406,11 @@ function EditalAuditCard({
           <div className="flex flex-wrap items-center gap-2">
             {audit.source_doc_type ? (
               <Badge variant="neutral">{audit.source_doc_type}</Badge>
+            ) : null}
+            {engineBadge ? (
+              <Badge variant={engineBadge.isLlm ? "action" : "neutral"}>
+                {engineBadge.label}
+              </Badge>
             ) : null}
             <span className="font-mono-num text-[11px] text-text-secondary">
               {formatInteger(audit.total_pages)}{" "}
@@ -361,6 +518,10 @@ function EditalAuditCard({
                 <AlertTriangle size={15} strokeWidth={1.5} className="mt-0.5 shrink-0" />
                 <span className="leading-relaxed">{audit.notice}</span>
               </div>
+            ) : null}
+
+            {audit.structured ? (
+              <StructuredAuditSummary structured={audit.structured} />
             ) : null}
 
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">

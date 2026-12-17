@@ -154,6 +154,19 @@ export interface AuditFinding {
   risk_level: "ok" | "attention" | "unknown";
 }
 
+export interface StructuredEditalSummary {
+  objeto_resumido?: string;
+  prazo_entrega_dias?: number | null;
+  prazo_entrega_tipo?: string;
+  frete_modalidade?: string;
+  amostra_exigida?: boolean | null;
+  atestado_tecnico_exigido?: boolean | null;
+  prazo_pagamento_dias?: number | null;
+  garantia_meses?: number | null;
+  habilitacao_resumo?: string[];
+  alertas_criticos?: string[];
+}
+
 export interface EditalAuditResult {
   numero_controle_pncp: string;
   source_doc_type: string;
@@ -167,6 +180,9 @@ export interface EditalAuditResult {
   findings: AuditFinding[];
   cached: boolean;
   audited_at: string;
+  extraction_engine?: string;
+  llm_model?: string;
+  structured?: StructuredEditalSummary | null;
 }
 
 export interface TopItemRankingRow {

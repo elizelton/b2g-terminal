@@ -14,6 +14,7 @@ import (
 
 	"github.com/elizelton/b2g-terminal/internal/api"
 	"github.com/elizelton/b2g-terminal/internal/auth"
+	"github.com/elizelton/b2g-terminal/internal/pncp"
 	"github.com/elizelton/b2g-terminal/internal/storage"
 )
 
@@ -59,9 +60,16 @@ func main() {
 	seedInitialAdmin(ctx, pg)
 
 	webDistDir := strings.TrimSpace(os.Getenv("WEB_DIST_DIR"))
+	llmCfg := pncp.LoadLLMConfigFromEnv()
+	if llmCfg.Enabled() {
+		slog.Info("auditoria de edital com LLM estruturado ativa", "model", llmCfg.Model, "base_url", llmCfg.BaseURL)
+	} else {
+		slog.Info("auditoria de edital em modo deterministico (LLM_API_KEY nao configurada)")
+	}
+
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           api.NewServer(ch, pg, api.WithAuth(authSvc), api.WithWebDistDir(webDistDir)),
+		Handler:           api.NewServer(ch, pg, api.WithAuth(authSvc), api.WithWebDistDir(webDistDir), api.WithLLMConfig(llmCfg)),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
