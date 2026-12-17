@@ -650,7 +650,11 @@ type scoredPage struct {
 }
 
 var (
-	anexoIStartRe = regexp.MustCompile(`\banexo\s*(?:i|1)\b`)
+	anexoIStartRe       = regexp.MustCompile(`\banexo\s*(?:i|1)\b`)
+	anexoIHeadingRe     = regexp.MustCompile(`^anexo\s*(?:i|1)(?:\b|[\s\-–—:.])`)
+	clausulaHeadingRe   = regexp.MustCompile(`^clausula\s+(?:primeira|segunda|terceira|quarta|quinta|1|2|3|4|5)\b`)
+	horizSpacesRe       = regexp.MustCompile(`[ \t]{2,}`)
+	multiBlankNewlineRe = regexp.MustCompile(`\n{3,}`)
 
 	llmPageKeywords = []struct {
 		term   string
@@ -710,6 +714,100 @@ func foldNonTOCLines(raw string) string {
 	return foldASCII(strings.Join(kept, " "))
 }
 
+func compactLayoutText(raw string) string {
+	normalized := strings.ReplaceAll(raw, "\r\n", "\n")
+	lines := strings.Split(normalized, "\n")
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		cleaned := strings.TrimSpace(horizSpacesRe.ReplaceAllString(line, " "))
+		out = append(out, cleaned)
+	}
+	joined := strings.TrimSpace(strings.Join(out, "\n"))
+	return multiBlankNewlineRe.ReplaceAllString(joined, "\n\n")
+}
+
+// extractTopHeadingLines extrai as primeiras linhas curtas nao-vazias da pagina (ignorando linhas de sumario)
+// para detectar inicios reais de secoes/anexos sem confundir com mencoes no meio de paragrafos.
+func extractTopHeadingLines(raw string, maxLines int) []string {
+	normalized := strings.ReplaceAll(raw, "\r\n", "\n")
+	lines := strings.Split(normalized, "\n")
+	headings := make([]string, 0, maxLines)
+	seen := 0
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(horizSpacesRe.ReplaceAllString(line, " "))
+		if trimmed == "" {
+			continue
+		}
+		seen++
+		if seen > maxLines {
+			break
+		}
+		if tocDotsRe.MatchString(trimmed) {
+			continue
+		}
+		folded := foldASCII(trimmed)
+		if folded != "" && len(folded) <= 110 {
+			headings = append(headings, folded)
+		}
+	}
+	return headings
+}
+
+func isTRHeading(raw string) bool {
+	for _, line := range extractTopHeadingLines(raw, 14) {
+		if anexoIHeadingRe.MatchString(line) {
+			return true
+		}
+		if strings.HasPrefix(line, "termo de referencia") ||
+			line == "termo de referencia" ||
+			(len(line) <= 85 && strings.Contains(line, "termo de referencia") && !strings.Contains(line, "conforme")) {
+			return true
+		}
+		if len(line) <= 75 && (strings.Contains(line, "planilha de itens") || strings.Contains(line, "relacao de itens")) {
+			return true
+		}
+	}
+	return false
+}
+
+func isMinutaHeading(raw string) bool {
+	for _, line := range extractTopHeadingLines(raw, 14) {
+		if clausulaHeadingRe.MatchString(line) {
+			return true
+		}
+		for _, term := range []string{
+			"minuta de contrato",
+			"minuta do contrato",
+			"contrato de fornecimento",
+			"contrato de prestacao",
+			"termo de contrato",
+			"que entre si celebram",
+			"ata de registro de precos",
+		} {
+			if strings.Contains(line, term) && !strings.Contains(line, "conforme") && !strings.Contains(line, "constante") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isHabilitacaoHeading(raw string) bool {
+	for _, line := range extractTopHeadingLines(raw, 18) {
+		for _, term := range []string{
+			"da habilitacao",
+			"habilitacao tecnica",
+			"qualificacao tecnica",
+			"documentos de habilitacao",
+		} {
+			if strings.Contains(line, term) && len(line) <= 85 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func isTRSectionStart(nonTOCFold string) bool {
 	if nonTOCFold == "" {
 		return false
@@ -738,6 +836,10 @@ func isMinutaSectionStart(nonTOCFold string) bool {
 	for _, term := range []string{
 		"minuta de contrato",
 		"minuta do contrato",
+		"contrato de fornecimento",
+		"contrato de prestacao",
+		"termo de contrato",
+		"que entre si celebram",
 		"clausula primeira",
 		"clausula segunda",
 		"clausula terceira",
@@ -776,16 +878,33 @@ func isEditalCoverPreamble(nonTOCFold string) bool {
 		strings.Contains(nonTOCFold, "aviso de licitacao")
 }
 
-func findSectionStart(nonTOCFolded []string, matcher func(string) bool) int {
+func findSectionStartByHeadingOrFallback(rawPages []string, nonTOCFolded []string, headingMatcher func(string) bool, fallbackMatcher func(string) bool) int {
+	// 1. Procura cabecalho real no topo da pagina (evitando mencoes no meio de frases do corpo do edital).
+	firstHeading := -1
+	for i, raw := range rawPages {
+		if raw == "" || !headingMatcher(raw) {
+			continue
+		}
+		if firstHeading == -1 {
+			firstHeading = i
+			if i == 0 && isEditalCoverPreamble(nonTOCFolded[i]) {
+				continue
+			}
+			return i
+		}
+		return i
+	}
+	if firstHeading >= 0 {
+		return firstHeading
+	}
+	// 2. Fallback para editais curtos sem cabecalhos isolados.
 	firstMatch := -1
 	for i, txt := range nonTOCFolded {
-		if txt == "" || !matcher(txt) {
+		if txt == "" || !fallbackMatcher(txt) {
 			continue
 		}
 		if firstMatch == -1 {
 			firstMatch = i
-			// Se a pagina 1 (indice 0) apenas menciona o termo no preambulo do edital,
-			// continua procurando o inicio real da secao nas paginas seguintes.
 			if i == 0 && isEditalCoverPreamble(txt) {
 				continue
 			}
@@ -796,7 +915,8 @@ func findSectionStart(nonTOCFolded []string, matcher func(string) bool) int {
 	return firstMatch
 }
 
-// SelectRelevantPagesForLLM seleciona paginas orientadas a secoes operacionais com janela continua e overlap.
+// SelectRelevantPagesForLLM seleciona paginas orientadas a secoes operacionais com janela continua,
+// compactacao de espacos e alocacao de maxChars por prioridade (TR -> Contrato -> Habilitacao -> Capa -> demais).
 func SelectRelevantPagesForLLM(pages []string, maxPages int, maxChars int) string {
 	if maxPages <= 0 {
 		maxPages = 18
@@ -808,68 +928,74 @@ func SelectRelevantPagesForLLM(pages []string, maxPages int, maxChars int) strin
 		return ""
 	}
 
-	trimmed := make([]string, len(pages))
+	compacted := make([]string, len(pages))
 	folded := make([]string, len(pages))
 	nonTOCFolded := make([]string, len(pages))
 	hasContent := false
 
 	for i, raw := range pages {
-		t := strings.TrimSpace(raw)
-		if t == "" {
+		c := compactLayoutText(raw)
+		if c == "" {
 			continue
 		}
 		hasContent = true
-		trimmed[i] = t
-		folded[i] = foldASCII(t)
-		nonTOCFolded[i] = foldNonTOCLines(t)
+		compacted[i] = c
+		folded[i] = foldASCII(c)
+		nonTOCFolded[i] = foldNonTOCLines(c)
 	}
 	if !hasContent {
 		return ""
 	}
 
-	selected := make([]bool, len(pages))
+	inPriority := make([]bool, len(pages))
 	inSectionWindow := make([]bool, len(pages))
-	selectedCount := 0
+	priorityOrder := make([]int, 0, maxPages)
 
-	markWindow := func(startIdx, windowLen int) {
+	enqueue := func(idx int, isWindow bool) {
+		if idx < 0 || idx >= len(pages) || compacted[idx] == "" {
+			return
+		}
+		if isWindow {
+			inSectionWindow[idx] = true
+		}
+		if !inPriority[idx] {
+			inPriority[idx] = true
+			priorityOrder = append(priorityOrder, idx)
+		}
+	}
+
+	enqueueWindow := func(startIdx, windowLen int) {
 		if startIdx < 0 {
 			return
 		}
 		for offset := 0; offset < windowLen && startIdx+offset < len(pages); offset++ {
-			idx := startIdx + offset
-			if trimmed[idx] == "" {
-				continue
-			}
-			inSectionWindow[idx] = true
-			if !selected[idx] && selectedCount < maxPages {
-				selected[idx] = true
-				selectedCount++
-			}
+			enqueue(startIdx+offset, true)
 		}
 	}
 
-	// a) Sempre marca a pagina 1 (indice 0) se nao vazia.
-	if trimmed[0] != "" && selectedCount < maxPages {
-		selected[0] = true
-		selectedCount++
+	// Ordem estrita de prioridade em 2 ondas para o budget de maxChars:
+	// Onda 1 (nucleo obrigatorio — garante TR + Contrato + Habilitacao + Capa mesmo com maxChars apertado):
+	trStart := findSectionStartByHeadingOrFallback(compacted, nonTOCFolded, isTRHeading, isTRSectionStart)
+	minutaStart := findSectionStartByHeadingOrFallback(compacted, nonTOCFolded, isMinutaHeading, isMinutaSectionStart)
+	habStart := findSectionStartByHeadingOrFallback(compacted, nonTOCFolded, isHabilitacaoHeading, isHabilitacaoSectionStart)
+
+	enqueueWindow(trStart, 4)     // TR: objeto, tabela inicial de itens, prazos
+	enqueueWindow(minutaStart, 3) // Contrato: partes, vigencia, pagamento, frete
+	enqueueWindow(habStart, 2)    // Habilitacao / qualificacao tecnica
+	enqueue(0, false)             // Capa / preambulo
+
+	// Onda 2 (extensao operacional continua do TR e Contrato):
+	if trStart >= 0 {
+		enqueueWindow(trStart+4, 3) // completa 7 paginas continuas de TR
+	}
+	if minutaStart >= 0 {
+		enqueueWindow(minutaStart+3, 1) // completa 4 paginas continuas de Contrato
 	}
 
-	// b) Termo de Referencia / Anexo I: janela continua de ate 7 paginas.
-	trStart := findSectionStart(nonTOCFolded, isTRSectionStart)
-	markWindow(trStart, 7)
-
-	// c) Minuta do Contrato: janela continua de ate 4 paginas.
-	minutaStart := findSectionStart(nonTOCFolded, isMinutaSectionStart)
-	markWindow(minutaStart, 4)
-
-	// d) Habilitacao / Qualificacao Tecnica: janela continua de 2 paginas.
-	habStart := findSectionStart(nonTOCFolded, isHabilitacaoSectionStart)
-	markWindow(habStart, 2)
-
-	// e) Pontua demais paginas, penalizando fortemente boilerplate puro fora das janelas.
+	// 5. Demais paginas ordenadas por score, penalizando fortemente boilerplate puro fora das janelas.
 	rest := make([]scoredPage, 0, len(pages))
 	for i := range pages {
-		if selected[i] || trimmed[i] == "" {
+		if inPriority[i] || compacted[i] == "" {
 			continue
 		}
 		score := 0
@@ -878,10 +1004,10 @@ func SelectRelevantPagesForLLM(pages []string, maxPages int, maxChars int) strin
 				score += kw.weight
 			}
 		}
-		if tocDotsRe.MatchString(trimmed[i]) {
+		if tocDotsRe.MatchString(compacted[i]) {
 			score -= 15
 		}
-		if countNonSpaceChars(trimmed[i]) >= 200 {
+		if countNonSpaceChars(compacted[i]) >= 200 {
 			score += 5
 		}
 		if !inSectionWindow[i] {
@@ -901,60 +1027,71 @@ func SelectRelevantPagesForLLM(pages []string, maxPages int, maxChars int) strin
 		return rest[i].idx < rest[j].idx
 	})
 
-	// f) Seleciona por score e aplica overlap da pagina adjacente i+1 para scores altos.
 	const highScoreThreshold = 15
 	for _, c := range rest {
-		if selectedCount >= maxPages {
-			break
-		}
-		if !selected[c.idx] {
-			selected[c.idx] = true
-			selectedCount++
-		}
-		if c.score >= highScoreThreshold &&
-			c.idx+1 < len(pages) &&
-			trimmed[c.idx+1] != "" &&
-			!selected[c.idx+1] &&
-			selectedCount < maxPages {
-			selected[c.idx+1] = true
-			selectedCount++
+		enqueue(c.idx, false)
+		if c.score >= highScoreThreshold && c.idx+1 < len(pages) {
+			enqueue(c.idx+1, false)
 		}
 	}
 
-	// g) Monta a string final em ordem crescente de pagina com overlap de continuacao quando i+1 nao foi incluida.
+	// Aloca o budget de maxPages e maxChars respeitando a ordem de prioridade (TR e Contrato nunca sao cortados).
+	selected := make([]bool, len(pages))
+	truncatedLen := make(map[int]int)
+	selectedCount := 0
+	usedChars := 0
+	const footer = "\n\n"
+
+	for _, idx := range priorityOrder {
+		if selectedCount >= maxPages || usedChars >= maxChars {
+			break
+		}
+		header := fmt.Sprintf("=== PAGINA %d ===\n", idx+1)
+		blockLen := len(header) + len(compacted[idx]) + len(footer)
+		if usedChars+blockLen <= maxChars {
+			selected[idx] = true
+			selectedCount++
+			usedChars += blockLen
+			continue
+		}
+		remaining := maxChars - usedChars - len(header) - len(footer)
+		if remaining > 0 && (selectedCount == 0 || remaining >= 200) {
+			selected[idx] = true
+			truncatedLen[idx] = remaining
+			selectedCount++
+			usedChars = maxChars
+		}
+	}
+
+	// Monta a string final em ordem crescente de pagina, adicionando overlap de 500 chars se houver folga.
 	var sb strings.Builder
 	for i := range pages {
 		if !selected[i] {
 			continue
 		}
 		header := fmt.Sprintf("=== PAGINA %d ===\n", i+1)
-		footer := "\n\n"
-		block := header + trimmed[i] + footer
-		if sb.Len()+len(block) <= maxChars {
-			sb.WriteString(block)
-			if i+1 < len(pages) && !selected[i+1] && trimmed[i+1] != "" {
-				overlapText := firstNRunes(trimmed[i+1], 500)
-				if overlapText != "" {
-					ovHeader := fmt.Sprintf("[CONTINUACAO PAGINA %d (overlap)]\n", i+2)
-					ovBlock := ovHeader + overlapText + footer
-					if sb.Len()+len(ovBlock) <= maxChars {
-						sb.WriteString(ovBlock)
-					} else if rem := maxChars - sb.Len() - len(ovHeader) - len(footer); rem >= 80 {
-						sb.WriteString(ovHeader)
-						sb.WriteString(truncateUTF8Bytes(overlapText, rem))
-						sb.WriteString(footer)
-					}
+		body := compacted[i]
+		if lim, ok := truncatedLen[i]; ok {
+			body = truncateUTF8Bytes(body, lim)
+		}
+		sb.WriteString(header)
+		sb.WriteString(body)
+		sb.WriteString(footer)
+
+		if i+1 < len(pages) && !selected[i+1] && compacted[i+1] != "" && sb.Len() < maxChars {
+			overlapText := firstNRunes(compacted[i+1], 500)
+			if overlapText != "" {
+				ovHeader := fmt.Sprintf("[CONTINUACAO PAGINA %d (overlap)]\n", i+2)
+				ovBlock := ovHeader + overlapText + footer
+				if sb.Len()+len(ovBlock) <= maxChars {
+					sb.WriteString(ovBlock)
+				} else if rem := maxChars - sb.Len() - len(ovHeader) - len(footer); rem >= 80 {
+					sb.WriteString(ovHeader)
+					sb.WriteString(truncateUTF8Bytes(overlapText, rem))
+					sb.WriteString(footer)
 				}
 			}
-			continue
 		}
-		remaining := maxChars - sb.Len() - len(header) - len(footer)
-		if remaining > 0 && (sb.Len() == 0 || remaining >= 200) {
-			sb.WriteString(header)
-			sb.WriteString(truncateUTF8Bytes(trimmed[i], remaining))
-			sb.WriteString(footer)
-		}
-		break
 	}
 
 	return sb.String()
