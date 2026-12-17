@@ -77,17 +77,54 @@ func SyncRegionDeepData(ctx context.Context, client *Client, ch *storage.ClickHo
 	now := time.Now().UTC()
 	nowStr := storage.FormatCHTime(now)
 
-	// 1. Coleta itens dos principais editais ja presentes na macrorregiao
-	overview, err := ch.QueryRegionalOverview(ctx, storage.RegionalOverviewParams{
-		UF:        uf,
-		IBGECodes: cfg.IBGECodes,
-		Limit:     cfg.MaxTenders,
+	// 1. Coleta itens dos principais editais ja presentes na macrorregiao (balanceado: grandes + faixa ME/EPP <= 80k)
+	maxTenders := cfg.MaxTenders
+	largeLimit := maxTenders / 2
+	if largeLimit < 1 {
+		largeLimit = maxTenders
+	}
+	meEppLimit := maxTenders - largeLimit
+
+	largeOverview, err := ch.QueryRegionalOverview(ctx, storage.RegionalOverviewParams{
+		UF:                     uf,
+		IBGECodes:              cfg.IBGECodes,
+		IncludeInexigibilidade: false,
+		Limit:                  largeLimit,
 	})
 	if err != nil {
 		return summary, fmt.Errorf("listar editais da macrorregiao: %w", err)
 	}
 
-	for _, t := range overview.Tenders {
+	seenTenders := make(map[string]struct{}, maxTenders)
+	tenders := make([]storage.RegionalTenderRow, 0, maxTenders)
+	appendUnique := func(rows []storage.RegionalTenderRow) {
+		for _, row := range rows {
+			if nc := strings.TrimSpace(row.NumeroControlePNCP); nc != "" {
+				if _, dup := seenTenders[nc]; dup {
+					continue
+				}
+				seenTenders[nc] = struct{}{}
+			}
+			tenders = append(tenders, row)
+		}
+	}
+	appendUnique(largeOverview.Tenders)
+
+	if meEppLimit > 0 {
+		meEppOverview, err := ch.QueryRegionalOverview(ctx, storage.RegionalOverviewParams{
+			UF:                     uf,
+			IBGECodes:              cfg.IBGECodes,
+			IncludeInexigibilidade: false,
+			MaxValue:               80000,
+			Limit:                  meEppLimit,
+		})
+		if err != nil {
+			return summary, fmt.Errorf("listar editais ME/EPP da macrorregiao: %w", err)
+		}
+		appendUnique(meEppOverview.Tenders)
+	}
+
+	for _, t := range tenders {
 		cnpj, ano, seq, parseErr := ParseNumeroControlePNCP(t.NumeroControlePNCP)
 		if parseErr != nil {
 			summary.Errors++

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -762,5 +763,72 @@ func TestEnrichTopWinners_CNAERerankFiltersIncompatibleAndKeepsTop3(t *testing.T
 	syncOrganHistoryWithEnriched(&hist, noneEnriched)
 	if len(hist.TopWinners) != 0 || hist.WinnersScope != "none" || hist.WinnersScopeLabel != "" {
 		t.Fatalf("esperado OrganHistory limpo com WinnersScope=none, obtido %+v", hist)
+	}
+}
+
+func TestHandleRegionalTenders_IncludeInexigibilidadeParam(t *testing.T) {
+	var capturedQueries []string
+	chSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		q := string(body)
+		if strings.Contains(q, "FROM pncp_contratacoes") {
+			capturedQueries = append(capturedQueries, q)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer chSrv.Close()
+
+	ch := storage.NewClickHouseStore(chSrv.URL, "b2g", "b2g", "pass")
+	srv := NewServer(ch, nil)
+
+	// Default (ausente) -> false (exclui inexigibilidade)
+	req1 := httptest.NewRequest(http.MethodGet, "/api/v1/region/tenders?uf=PR", nil)
+	rec1 := httptest.NewRecorder()
+	srv.ServeHTTP(rec1, req1)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("esperado 200, obtido %d: %s", rec1.Code, rec1.Body.String())
+	}
+	var res1 RegionalTendersResponse
+	if err := json.Unmarshal(rec1.Body.Bytes(), &res1); err != nil {
+		t.Fatalf("decode res1: %v", err)
+	}
+	if res1.IncludeInexigibilidade {
+		t.Fatalf("esperado include_inexigibilidade=false por padrao")
+	}
+	if !strings.Contains(rec1.Body.String(), `"include_inexigibilidade":false`) {
+		t.Fatalf("esperado campo JSON include_inexigibilidade=false na resposta: %s", rec1.Body.String())
+	}
+	if len(capturedQueries) != 1 || !strings.Contains(capturedQueries[0], "inexigibilidade") {
+		t.Fatalf("esperado filtro de inexigibilidade na query default: %+v", capturedQueries)
+	}
+
+	// ?include_inexigibilidade=true -> true (nao filtra inexigibilidade)
+	req2 := httptest.NewRequest(http.MethodGet, "/api/v1/region/tenders?uf=PR&include_inexigibilidade=true", nil)
+	rec2 := httptest.NewRecorder()
+	srv.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("esperado 200 em include_inexigibilidade=true, obtido %d", rec2.Code)
+	}
+	var res2 RegionalTendersResponse
+	if err := json.Unmarshal(rec2.Body.Bytes(), &res2); err != nil {
+		t.Fatalf("decode res2: %v", err)
+	}
+	if !res2.IncludeInexigibilidade {
+		t.Fatalf("esperado include_inexigibilidade=true")
+	}
+	if len(capturedQueries) != 2 || strings.Contains(capturedQueries[1], "inexigibilidade") {
+		t.Fatalf("nao deveria filtrar inexigibilidade quando include_inexigibilidade=true: %s", capturedQueries[1])
+	}
+
+	// ?include_inexigibilidade=1 -> true
+	req3 := httptest.NewRequest(http.MethodGet, "/api/v1/region/tenders?uf=PR&include_inexigibilidade=1", nil)
+	rec3 := httptest.NewRecorder()
+	srv.ServeHTTP(rec3, req3)
+	var res3 RegionalTendersResponse
+	if err := json.Unmarshal(rec3.Body.Bytes(), &res3); err != nil {
+		t.Fatalf("decode res3: %v", err)
+	}
+	if !res3.IncludeInexigibilidade {
+		t.Fatalf("esperado include_inexigibilidade=true para =1")
 	}
 }

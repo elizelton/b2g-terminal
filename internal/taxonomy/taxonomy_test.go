@@ -79,6 +79,36 @@ func TestClassifyAllEightRealNiches(t *testing.T) {
 			want:   NicheSuprimentos,
 		},
 		{
+			name:   "saude_exames_24h_emergenciais",
+			objeto: "Contratacao de empresa para realizar exames 24h emergenciais",
+			want:   NicheSaude,
+		},
+		{
+			name:   "saude_analises_clinicas_servicos_medicos",
+			objeto: "Prestação de serviços médicos e análises clínicas com exames laboratoriais",
+			want:   NicheSaude,
+		},
+		{
+			name:   "frota_transporte_passageiros",
+			objeto: "servicos de transporte de passageiros",
+			want:   NicheFrotaLogistica,
+		},
+		{
+			name:   "frota_porteira_adentro_maquinas_pesadas",
+			objeto: "maquinas pesadas com operador, no Programa Porteira Adentro",
+			want:   NicheFrotaLogistica,
+		},
+		{
+			name:   "facilities_guarda_vidas_salvamento_aquatico",
+			objeto: "Servicos de prevencao e salvamento aquatico, com disponibilizacao de guarda-vidas",
+			want:   NicheFacilities,
+		},
+		{
+			name:   "facilities_decoracao_natalina_eventos",
+			objeto: "Contratação de cenário natalino, decoração natalina e locação de estruturas para organização de eventos",
+			want:   NicheFacilities,
+		},
+		{
 			name:   "suprimentos_vazio",
 			objeto: "   ",
 			want:   NicheSuprimentos,
