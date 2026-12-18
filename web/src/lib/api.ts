@@ -76,6 +76,11 @@ export interface RegionalTenderRow {
   me_epp_exclusivo_itens?: number;
   cota_reservada_itens?: number;
   has_orcamento_sigiloso?: boolean;
+  total_itens?: number;
+  me_epp_avg_item_value?: number;
+  prazo_entrega_dias?: number | null;
+  amostra_exigida?: boolean | null;
+  disputa_tipo?: string;
 }
 
 export interface NicheBreakdownItem {
@@ -105,6 +110,7 @@ export interface TenantWorkspace {
   uf: string;
   ibge_codes: string[];
   enabled_niches: string[];
+  tax_rate_pct?: number;
   is_default: boolean;
   updated_at?: string;
 }
@@ -114,6 +120,7 @@ export interface TenantWorkspaceInput {
   uf: string;
   ibge_codes: string[];
   enabled_niches: string[];
+  tax_rate_pct?: number;
 }
 
 export interface EditalItemRow {
@@ -192,6 +199,8 @@ export interface StructuredEditalSummary {
   category_slug?: string;
   category_label?: string;
   category_signals?: CategorySignal[];
+  disputa_tipo?: string;
+  marca_regra?: string;
 }
 
 export interface EditalAuditResult {
@@ -337,6 +346,10 @@ export interface DecisionSimulationPayload {
   cost_total: number;
   bid_total: number;
   margin_pct: number;
+  tax_rate_pct?: number;
+  freight_total?: number;
+  break_even_total?: number;
+  selected_item_numbers?: number[];
   items?: DecisionSimulationItem[];
 }
 

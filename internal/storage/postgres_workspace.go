@@ -11,13 +11,14 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// TenantWorkspace armazena a macrorregiao e os nichos B2B ativos de um tenant.
+// TenantWorkspace armazena a macrorregiao, os nichos B2B ativos e a aliquota de imposto de um tenant.
 type TenantWorkspace struct {
 	TenantID      string    `json:"tenant_id"`
 	RegionName    string    `json:"region_name"`
 	UF            string    `json:"uf"`
 	IBGECodes     []string  `json:"ibge_codes"`
 	EnabledNiches []string  `json:"enabled_niches"`
+	TaxRatePct    float64   `json:"tax_rate_pct"`
 	IsDefault     bool      `json:"is_default"`
 	UpdatedAt     time.Time `json:"updated_at,omitempty"`
 }
@@ -30,6 +31,7 @@ func DefaultTenantWorkspace(tenantID string) TenantWorkspace {
 		UF:            "PR",
 		IBGECodes:     []string{},
 		EnabledNiches: taxonomy.AllSlugs(),
+		TaxRatePct:    6.0,
 		IsDefault:     true,
 	}
 }
@@ -43,10 +45,10 @@ func (s *PostgresStore) GetTenantWorkspace(ctx context.Context, tenantID string)
 
 	var ws TenantWorkspace
 	err := s.pool.QueryRow(ctx, `
-		SELECT tenant_id, region_name, uf, ibge_codes, enabled_niches, updated_at
+		SELECT tenant_id, region_name, uf, ibge_codes, enabled_niches, tax_rate_pct, updated_at
 		FROM tenant_workspaces
 		WHERE tenant_id = $1`, tenantID,
-	).Scan(&ws.TenantID, &ws.RegionName, &ws.UF, &ws.IBGECodes, &ws.EnabledNiches, &ws.UpdatedAt)
+	).Scan(&ws.TenantID, &ws.RegionName, &ws.UF, &ws.IBGECodes, &ws.EnabledNiches, &ws.TaxRatePct, &ws.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return DefaultTenantWorkspace(tenantID), nil
 	}
@@ -59,6 +61,9 @@ func (s *PostgresStore) GetTenantWorkspace(ctx context.Context, tenantID string)
 	}
 	if len(ws.EnabledNiches) == 0 {
 		ws.EnabledNiches = taxonomy.AllSlugs()
+	}
+	if ws.TaxRatePct <= 0 {
+		ws.TaxRatePct = 6.0
 	}
 	ws.IsDefault = false
 	return ws, nil
@@ -84,22 +89,26 @@ func (s *PostgresStore) UpsertTenantWorkspace(ctx context.Context, ws TenantWork
 	if len(ws.EnabledNiches) == 0 {
 		ws.EnabledNiches = taxonomy.AllSlugs()
 	}
+	if ws.TaxRatePct < 0 {
+		ws.TaxRatePct = 6.0
+	}
 
 	if err := s.EnsureTenant(ctx, ws.TenantID, ws.TenantID); err != nil {
 		return TenantWorkspace{}, err
 	}
 
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO tenant_workspaces (tenant_id, region_name, uf, ibge_codes, enabled_niches, updated_at)
-		VALUES ($1, $2, $3, $4, $5, NOW())
+		INSERT INTO tenant_workspaces (tenant_id, region_name, uf, ibge_codes, enabled_niches, tax_rate_pct, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, NOW())
 		ON CONFLICT (tenant_id) DO UPDATE SET
 			region_name    = EXCLUDED.region_name,
 			uf             = EXCLUDED.uf,
 			ibge_codes     = EXCLUDED.ibge_codes,
 			enabled_niches = EXCLUDED.enabled_niches,
+			tax_rate_pct   = EXCLUDED.tax_rate_pct,
 			updated_at     = NOW()
 		RETURNING updated_at`,
-		ws.TenantID, ws.RegionName, ws.UF, ws.IBGECodes, ws.EnabledNiches,
+		ws.TenantID, ws.RegionName, ws.UF, ws.IBGECodes, ws.EnabledNiches, ws.TaxRatePct,
 	).Scan(&ws.UpdatedAt)
 	if err != nil {
 		return TenantWorkspace{}, fmt.Errorf("upsert tenant workspace: %w", err)

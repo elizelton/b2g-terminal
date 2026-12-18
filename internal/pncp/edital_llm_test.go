@@ -964,3 +964,91 @@ func TestDownloadAndAuditEditalWithOptions_AutoInferAndExplicitCategory(t *testi
 		t.Fatalf("esperado registro_anvisa no prompt inferido: %+v", capturedPrompts)
 	}
 }
+
+func TestEnrichAuditWithLLM_DisputaTipoAndMarcaRegraSanitization(t *testing.T) {
+	cases := []struct {
+		name           string
+		rawDisputa     string
+		rawMarca       string
+		wantDisputa    string
+		wantMarca      string
+	}{
+		{
+			name:        "por_item_e_marca_equivalente",
+			rawDisputa:  "  Por Item ",
+			rawMarca:    "  Marca de referencia X ou equivalente/similar; selo INMETRO obrigatorio  ",
+			wantDisputa: "por_item",
+			wantMarca:   "Marca de referencia X ou equivalente/similar; selo INMETRO obrigatorio",
+		},
+		{
+			name:        "lote_unico_e_null_literal",
+			rawDisputa:  "LOTE_UNICO",
+			rawMarca:    "null",
+			wantDisputa: "lote_unico",
+			wantMarca:   "",
+		},
+		{
+			name:        "global_e_carta_solidariedade",
+			rawDisputa:  "global",
+			rawMarca:    "Exige carta de solidariedade do fabricante",
+			wantDisputa: "global",
+			wantMarca:   "Exige carta de solidariedade do fabricante",
+		},
+		{
+			name:        "valor_desconhecido_zerado",
+			rawDisputa:  "desconhecido",
+			rawMarca:    "Nao especificado",
+			wantDisputa: "",
+			wantMarca:   "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var capturedSystem string
+			llmSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req chatCompletionReq
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					t.Fatalf("decode req: %v", err)
+				}
+				if len(req.Messages) > 0 {
+					capturedSystem = req.Messages[0].Content
+				}
+				payload, _ := json.Marshal(map[string]any{
+					"structured": map[string]any{
+						"objeto_resumido": "Aquisicao de materiais de expediente",
+						"disputa_tipo":    tc.rawDisputa,
+						"marca_regra":     tc.rawMarca,
+					},
+					"findings": map[string]any{},
+				})
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"choices": []map[string]any{
+						{"message": map[string]any{"content": string(payload)}},
+					},
+				})
+			}))
+			defer llmSrv.Close()
+
+			pages := []string{"PREGAO ELETRONICO - Aquisicao de materiais de expediente."}
+			base := AuditEditalPages(pages)
+			cfg := &LLMConfig{BaseURL: llmSrv.URL, APIKey: "sk-test", Model: "deepseek/deepseek-chat"}
+
+			if err := EnrichAuditWithLLM(context.Background(), cfg, &base, pages); err != nil {
+				t.Fatalf("EnrichAuditWithLLM erro: %v", err)
+			}
+			if !strings.Contains(capturedSystem, "disputa_tipo") || !strings.Contains(capturedSystem, "marca_regra") {
+				t.Fatalf("prompt do sistema deveria incluir disputa_tipo e marca_regra")
+			}
+			if base.Structured == nil {
+				t.Fatalf("structured nao deveria ser nil")
+			}
+			if base.Structured.DisputaTipo != tc.wantDisputa {
+				t.Errorf("DisputaTipo esperado %q, obtido %q", tc.wantDisputa, base.Structured.DisputaTipo)
+			}
+			if base.Structured.MarcaRegra != tc.wantMarca {
+				t.Errorf("MarcaRegra esperado %q, obtido %q", tc.wantMarca, base.Structured.MarcaRegra)
+			}
+		})
+	}
+}

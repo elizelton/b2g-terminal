@@ -1,7 +1,7 @@
 import {
   formatEntregaSummary,
   formatFreteSummary,
-} from "@/components/analyze/step-review";
+} from "@/components/analyze/decision-shared";
 import type {
   DecisionChecklistItem,
   DecisionSimulationItem,

@@ -83,6 +83,8 @@ type StructuredEditalSummary struct {
 	GarantiaMeses          *int             `json:"garantia_meses,omitempty"`
 	ValidadeProduto        string           `json:"validade_produto,omitempty"`
 	ValidadePropostaDias   *int             `json:"validade_proposta_dias,omitempty"`
+	DisputaTipo            string           `json:"disputa_tipo,omitempty"` // "por_item" | "lote_unico" | "global"
+	MarcaRegra             string           `json:"marca_regra,omitempty"`
 	HabilitacaoResumo      []string         `json:"habilitacao_resumo,omitempty"`
 	AlertasCriticos        []string         `json:"alertas_criticos,omitempty"`
 	ExtractedItems         []ExtractedItem  `json:"extracted_items,omitempty"`

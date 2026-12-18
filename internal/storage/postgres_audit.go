@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -9,6 +10,69 @@ import (
 
 	"github.com/jackc/pgx/v5"
 )
+
+// EditalAuditBrief resume campos estruturados chave da auditoria de um edital para listagem em lote.
+type EditalAuditBrief struct {
+	PrazoEntregaDias *int   `json:"prazo_entrega_dias,omitempty"`
+	AmostraExigida   *bool  `json:"amostra_exigida,omitempty"`
+	DisputaTipo      string `json:"disputa_tipo,omitempty"`
+}
+
+// GetEditalAuditBriefs busca os resumos estruturados leves de uma lista de editais no Postgres.
+func (s *PostgresStore) GetEditalAuditBriefs(ctx context.Context, ids []string) (map[string]EditalAuditBrief, error) {
+	result := make(map[string]EditalAuditBrief)
+	if s == nil || s.pool == nil {
+		return result, nil
+	}
+
+	seen := make(map[string]struct{}, len(ids))
+	clean := make([]string, 0, len(ids))
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		clean = append(clean, id)
+	}
+	if len(clean) == 0 {
+		return result, nil
+	}
+
+	rows, err := s.pool.Query(ctx,
+		`SELECT numero_controle_pncp, structured_json FROM edital_audits WHERE numero_controle_pncp = ANY($1)`,
+		clean,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("get edital audit briefs: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var nc string
+		var raw []byte
+		if err := rows.Scan(&nc, &raw); err != nil {
+			return nil, fmt.Errorf("scan edital audit brief: %w", err)
+		}
+		trimmed := strings.TrimSpace(string(raw))
+		if trimmed == "" || trimmed == "null" {
+			continue
+		}
+		var brief EditalAuditBrief
+		if err := json.Unmarshal(raw, &brief); err != nil {
+			continue
+		}
+		brief.DisputaTipo = strings.TrimSpace(brief.DisputaTipo)
+		result[nc] = brief
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate edital audit briefs: %w", err)
+	}
+	return result, nil
+}
 
 // EditalAuditRecord representa o cache persistente da auditoria de um edital no Postgres.
 type EditalAuditRecord struct {

@@ -202,8 +202,8 @@ func TestTaxonomyAndRegionValidationUnit(t *testing.T) {
 	// 3. GET /api/v1/tenants/demo/workspace sem Postgres retorna default inteligente
 	rec3 := httptest.NewRecorder()
 	srv.ServeHTTP(rec3, httptest.NewRequest(http.MethodGet, "/api/v1/tenants/demo/workspace", nil))
-	if rec3.Code != http.StatusOK || !strings.Contains(rec3.Body.String(), `"is_default":true`) {
-		t.Fatalf("esperado 200 default workspace, obtido=%d body=%s", rec3.Code, rec3.Body.String())
+	if rec3.Code != http.StatusOK || !strings.Contains(rec3.Body.String(), `"is_default":true`) || !strings.Contains(rec3.Body.String(), `"tax_rate_pct":6`) {
+		t.Fatalf("esperado 200 default workspace com tax_rate_pct=6, obtido=%d body=%s", rec3.Code, rec3.Body.String())
 	}
 }
 

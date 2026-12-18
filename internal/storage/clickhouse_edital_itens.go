@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/elizelton/b2g-terminal/internal/taxonomy"
@@ -34,18 +35,21 @@ type EditalItemRow struct {
 
 // EditalBenefitSummary resume os beneficios ME/EPP e orcamento sigiloso dos itens de um edital.
 type EditalBenefitSummary struct {
-	TotalItens           int  `json:"total_itens"`
-	MEEPPExclusivoItens  int  `json:"me_epp_exclusivo_itens"`
-	CotaReservadaItens   int  `json:"cota_reservada_itens"`
-	HasOrcamentoSigiloso bool `json:"has_orcamento_sigiloso"`
+	TotalItens           int     `json:"total_itens"`
+	MEEPPExclusivoItens  int     `json:"me_epp_exclusivo_itens"`
+	CotaReservadaItens   int     `json:"cota_reservada_itens"`
+	HasOrcamentoSigiloso bool    `json:"has_orcamento_sigiloso"`
+	MEEPPAvgItemValue    float64 `json:"me_epp_avg_item_value"`
 }
 
 // SummarizeEditalItemsBenefits agrega contagens de beneficios ME/EPP e sigilo a partir de itens ja carregados.
 func SummarizeEditalItemsBenefits(items []EditalItemRow) EditalBenefitSummary {
 	sum := EditalBenefitSummary{TotalItens: len(items)}
+	var meeppTotal float64
 	for _, it := range items {
 		if it.IsMEEPPExclusivo > 0 {
 			sum.MEEPPExclusivoItens++
+			meeppTotal += it.ValorTotalEstimado
 		}
 		if it.IsCotaReservada > 0 {
 			sum.CotaReservadaItens++
@@ -53,6 +57,9 @@ func SummarizeEditalItemsBenefits(items []EditalItemRow) EditalBenefitSummary {
 		if it.OrcamentoSigiloso > 0 {
 			sum.HasOrcamentoSigiloso = true
 		}
+	}
+	if sum.MEEPPExclusivoItens > 0 {
+		sum.MEEPPAvgItemValue = meeppTotal / float64(sum.MEEPPExclusivoItens)
 	}
 	return sum
 }
@@ -139,6 +146,25 @@ func (s *ClickHouseStore) QueryEditalItens(ctx context.Context, numeroControle s
 	return items, sc.Err()
 }
 
+type flexInt int
+
+func (f *flexInt) UnmarshalJSON(data []byte) error {
+	s := strings.TrimSpace(string(data))
+	if s == "" || s == "null" {
+		*f = 0
+		return nil
+	}
+	if strings.HasPrefix(s, `"`) && strings.HasSuffix(s, `"`) {
+		s = strings.Trim(s, `"`)
+	}
+	v, err := strconv.Atoi(s)
+	if err != nil {
+		return err
+	}
+	*f = flexInt(v)
+	return nil
+}
+
 // QueryEditalBenefitSummaries agrega beneficios ME/EPP e sigilo por edital em lote.
 func (s *ClickHouseStore) QueryEditalBenefitSummaries(ctx context.Context, numeroControles []string) (map[string]EditalBenefitSummary, error) {
 	result := make(map[string]EditalBenefitSummary)
@@ -156,10 +182,11 @@ func (s *ClickHouseStore) QueryEditalBenefitSummaries(ctx context.Context, numer
 		sql := fmt.Sprintf(`
 			SELECT
 				numero_controle_pncp,
-				toInt32(count()) AS total_itens,
+				toInt64(count()) AS total_itens,
 				toInt32(sum(is_me_epp_exclusivo)) AS me_epp_exclusivo_itens,
 				toInt32(sum(is_cota_reservada)) AS cota_reservada_itens,
-				max(orcamento_sigiloso) AS has_orcamento_sigiloso
+				max(orcamento_sigiloso) AS has_orcamento_sigiloso,
+				if(sum(is_me_epp_exclusivo) > 0, sumIf(valor_total_estimado, is_me_epp_exclusivo = 1) / sum(is_me_epp_exclusivo), 0) AS me_epp_avg_item_value
 			FROM pncp_edital_itens FINAL
 			WHERE numero_controle_pncp IN (%s)
 			GROUP BY numero_controle_pncp
@@ -178,20 +205,22 @@ func (s *ClickHouseStore) QueryEditalBenefitSummaries(ctx context.Context, numer
 				continue
 			}
 			var row struct {
-				NumeroControlePNCP   string `json:"numero_controle_pncp"`
-				TotalItens           int    `json:"total_itens"`
-				MEEPPExclusivoItens  int    `json:"me_epp_exclusivo_itens"`
-				CotaReservadaItens   int    `json:"cota_reservada_itens"`
-				HasOrcamentoSigiloso uint8  `json:"has_orcamento_sigiloso"`
+				NumeroControlePNCP   string  `json:"numero_controle_pncp"`
+				TotalItens           flexInt `json:"total_itens"`
+				MEEPPExclusivoItens  flexInt `json:"me_epp_exclusivo_itens"`
+				CotaReservadaItens   flexInt `json:"cota_reservada_itens"`
+				HasOrcamentoSigiloso uint8   `json:"has_orcamento_sigiloso"`
+				MEEPPAvgItemValue    float64 `json:"me_epp_avg_item_value"`
 			}
 			if err := json.Unmarshal([]byte(line), &row); err != nil {
 				return nil, fmt.Errorf("decode edital benefit summary: %w", err)
 			}
 			result[row.NumeroControlePNCP] = EditalBenefitSummary{
-				TotalItens:           row.TotalItens,
-				MEEPPExclusivoItens:  row.MEEPPExclusivoItens,
-				CotaReservadaItens:   row.CotaReservadaItens,
+				TotalItens:           int(row.TotalItens),
+				MEEPPExclusivoItens:  int(row.MEEPPExclusivoItens),
+				CotaReservadaItens:   int(row.CotaReservadaItens),
 				HasOrcamentoSigiloso: row.HasOrcamentoSigiloso > 0,
+				MEEPPAvgItemValue:    row.MEEPPAvgItemValue,
 			}
 		}
 		if err := sc.Err(); err != nil {
