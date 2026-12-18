@@ -1,27 +1,21 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import {
-  Activity,
   Building2,
   CalendarClock,
   ChevronDown,
-  ChevronRight,
-  ClipboardCheck,
   Command as CommandIcon,
   GitCompareArrows,
   HeartPulse,
   Kanban,
+  LayoutGrid,
   LogOut,
   PackageCheck,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Radar,
   Scale,
-  Search,
   Shield,
   SlidersHorizontal,
   Users,
@@ -30,49 +24,41 @@ import {
 import { CommandPalette } from "@/components/layout/command-palette";
 import { useAuth } from "@/components/providers/auth-provider";
 import { useWorkspace } from "@/components/providers/workspace-provider";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import { b2gApi, type Role } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-interface NavItem {
+interface WorkspaceLinkItem {
   href: string;
   label: string;
-  shortLabel: string;
   icon: LucideIcon;
   roles?: Role[];
   requiredNiche?: string;
 }
 
-const PRIMARY_NAV: NavItem[] = [
-  { href: "/", label: "Oportunidades", shortLabel: "Oportunidades", icon: Radar },
-  { href: "/compare/", label: "Comparar", shortLabel: "Comparar", icon: GitCompareArrows },
-  { href: "/pipeline/", label: "Funil", shortLabel: "Funil", icon: Kanban },
-  { href: "/settings/", label: "Configurações", shortLabel: "Config.", icon: SlidersHorizontal },
-];
-
-const SECONDARY_NAV: NavItem[] = [
-  { href: "/analyze/", label: "Análise Guiada", shortLabel: "Analisar", icon: ClipboardCheck },
-  { href: "/prices/", label: "Curva de Preços", shortLabel: "Preços", icon: Scale },
-  { href: "/competitors/", label: "Concorrentes", shortLabel: "Concorrentes", icon: Users },
-  { href: "/fiscal/", label: "Liquidez Fiscal", shortLabel: "Fiscal", icon: Building2 },
-  { href: "/pre-edital/", label: "Pré-Edital", shortLabel: "Pré-Edital", icon: CalendarClock },
-  {
-    href: "/saude/",
-    label: "Vertical Saúde",
-    shortLabel: "Saúde",
-    icon: HeartPulse,
-    requiredNiche: "saude",
-  },
-  { href: "/catalog/", label: "Catálogo & Alertas", shortLabel: "Catálogo", icon: PackageCheck },
+const WORKSPACE_LINKS: WorkspaceLinkItem[] = [
+  { href: "/pipeline/", label: "Funil", icon: Kanban },
+  { href: "/compare/", label: "Comparar", icon: GitCompareArrows },
+  { href: "/pre-edital/", label: "Pré-Edital", icon: CalendarClock },
+  { href: "/settings/", label: "Configurações", icon: SlidersHorizontal },
   {
     href: "/admin/",
-    label: "Admin · RBAC",
-    shortLabel: "Admin",
+    label: "Admin",
     icon: Shield,
     roles: ["admin"],
   },
+];
+
+const EXTRA_TOOLS: WorkspaceLinkItem[] = [
+  { href: "/prices/", label: "Curva de Preços", icon: Scale },
+  { href: "/competitors/", label: "Concorrentes", icon: Users },
+  { href: "/fiscal/", label: "Liquidez Fiscal", icon: Building2 },
+  {
+    href: "/saude/",
+    label: "Vertical Saúde",
+    icon: HeartPulse,
+    requiredNiche: "saude",
+  },
+  { href: "/catalog/", label: "Catálogo & Alertas", icon: PackageCheck },
 ];
 
 const FULLSCREEN_PATHS = ["/login", "/styleguide"];
@@ -81,18 +67,104 @@ function cleanPath(p: string): string {
   return p.replace(/\/+$/, "") || "/";
 }
 
-function roleBadgeVariant(role: Role) {
-  if (role === "admin") return "action" as const;
-  if (role === "analyst") return "positive" as const;
-  return "neutral" as const;
+function DecisionStepperInner({ current }: { current: string }) {
+  const searchParams = useSearchParams();
+  const rawStep = (searchParams.get("step") || "").toLowerCase();
+  const tenderId = (searchParams.get("id") || "").trim();
+
+  const activeKey =
+    current === "/"
+      ? "triage"
+      : current === "/analyze"
+        ? rawStep === "simulate"
+          ? "simulate"
+          : rawStep === "decision"
+            ? "decision"
+            : "review"
+        : null;
+
+  const idPrefix = tenderId ? `id=${encodeURIComponent(tenderId)}&` : "";
+
+  const steps = [
+    { key: "triage", num: "01", label: "Triagem", href: "/" },
+    {
+      key: "review",
+      num: "02",
+      label: "Revisão do edital",
+      href: tenderId ? `/analyze/?id=${encodeURIComponent(tenderId)}` : "/analyze/",
+    },
+    {
+      key: "simulate",
+      num: "03",
+      label: "Simulação de preço",
+      href: `/analyze/?${idPrefix}step=simulate`,
+    },
+    {
+      key: "decision",
+      num: "04",
+      label: "Decisão",
+      href: `/analyze/?${idPrefix}step=decision`,
+    },
+  ] as const;
+
+  return (
+    <nav
+      aria-label="Etapas da mesa de decisão"
+      className="flex h-16 items-stretch gap-5 overflow-x-auto"
+    >
+      {steps.map((step) => {
+        const isActive = activeKey === step.key;
+        return (
+          <Link
+            key={step.key}
+            href={step.href}
+            aria-current={isActive ? "step" : undefined}
+            className={cn(
+              "inline-flex shrink-0 items-center gap-1.5 border-b-[3px] px-1 text-[13px] whitespace-nowrap transition-colors",
+              isActive
+                ? "border-[#1D70B8] font-semibold text-[#1A65A6]"
+                : "border-transparent font-medium text-[#484949] hover:border-[#CECECE] hover:text-[#0B0C0C]",
+            )}
+          >
+            <span
+              className={cn(
+                "font-mono-num text-[11px]",
+                isActive ? "text-[#1A65A6]" : "text-[#505A5F]",
+              )}
+            >
+              {step.num}
+            </span>
+            <span>{step.label}</span>
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
+
+function DecisionStepper({ current }: { current: string }) {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex h-16 items-center gap-5 text-[13px] text-[#505A5F]">
+          <span>01 Triagem</span>
+          <span>02 Revisão do edital</span>
+          <span>03 Simulação de preço</span>
+          <span>04 Decisão</span>
+        </div>
+      }
+    >
+      <DecisionStepperInner current={current} />
+    </Suspense>
+  );
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname() ?? "/";
   const current = cleanPath(pathname);
-  const [collapsed, setCollapsed] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
-  const [toolsOpen, setToolsOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
   const { user, isLoading, hasRole, logout } = useAuth();
   const { workspace, isNicheEnabled } = useWorkspace();
 
@@ -102,228 +174,241 @@ export function AppShell({ children }: { children: ReactNode }) {
     refetchInterval: 30_000,
   });
 
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menuOpen]);
+
   if (FULLSCREEN_PATHS.includes(current)) {
     return <>{children}</>;
   }
 
-  const filterNav = (items: NavItem[]) =>
+  const filterItems = (items: WorkspaceLinkItem[]) =>
     items.filter((item) => {
       if (item.roles && !hasRole(...item.roles)) return false;
       if (item.requiredNiche && !isNicheEnabled(item.requiredNiche)) return false;
       return true;
     });
 
-  const visiblePrimary = filterNav(PRIMARY_NAV);
-  const visibleSecondary = filterNav(SECONDARY_NAV);
-  const isSecondaryActive = visibleSecondary.some((item) => cleanPath(item.href) === current);
-  const showTools = toolsOpen || isSecondaryActive;
-  const activeNav =
-    [...visiblePrimary, ...visibleSecondary].find((item) => cleanPath(item.href) === current) ??
-    visiblePrimary[0];
+  const visibleWorkspace = filterItems(WORKSPACE_LINKS);
+  const visibleExtra = filterItems(EXTRA_TOOLS);
+  const isDeskRoute = current === "/" || current === "/analyze";
 
   return (
-    <div className="flex min-h-screen bg-canvas">
-      {/* Sidebar */}
-      <aside
-        className={cn(
-          "sticky top-0 flex h-screen shrink-0 flex-col border-r border-border-default bg-surface transition-[width] duration-150",
-          collapsed ? "w-14" : "w-56",
-        )}
-      >
-        {/* Brand */}
-        <div className="flex h-12 items-center justify-between border-b border-border-default px-3">
+    <div className="flex min-h-screen flex-col bg-[#FFFFFF] text-[#0B0C0C]">
+      <header className="border-b border-[#8EB8DC] bg-[#FFFFFF]">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-6 px-6 lg:h-16 lg:flex-nowrap">
+          {/* Esquerda: Marca */}
           <Link
             href="/"
-            className="flex items-center gap-2 overflow-hidden text-[13px] font-semibold tracking-[-0.01em] text-text-primary"
+            className="flex h-16 shrink-0 flex-col justify-center leading-none"
           >
-            <Radar size={16} strokeWidth={1.5} className="shrink-0 text-action" />
-            {!collapsed ? <span className="truncate">B2G Terminal</span> : null}
+            <span className="text-[14px] font-bold tracking-tight text-[#0B0C0C]">
+              B2G INTELLIGENCE
+            </span>
+            <span className="mt-1 text-[11px] font-medium uppercase tracking-[0.06em] text-[#484949]">
+              MESA DE DECISÃO
+            </span>
           </Link>
-          <button
-            type="button"
-            onClick={() => setCollapsed((v) => !v)}
-            aria-label={collapsed ? "Expandir menu" : "Recolher menu"}
-            className="inline-flex h-6 w-6 items-center justify-center rounded text-text-muted hover:bg-elevated hover:text-text-primary cursor-pointer"
-          >
-            {collapsed ? (
-              <PanelLeftOpen size={14} strokeWidth={1.5} />
-            ) : (
-              <PanelLeftClose size={14} strokeWidth={1.5} />
-            )}
-          </button>
-        </div>
 
-        {/* Navigation */}
-        <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto p-2">
-          {!collapsed ? (
-            <div className="px-2 pb-1 pt-0.5 text-[10px] font-medium uppercase tracking-wider text-text-muted">
-              Fluxo Principal
+          {/* Centro: Stepper horizontal nas rotas da mesa (/ e /analyze) */}
+          {isDeskRoute ? (
+            <div className="order-3 flex w-full items-center justify-start border-t border-[#CECECE]/70 lg:order-none lg:w-auto lg:justify-center lg:border-t-0">
+              <DecisionStepper current={current} />
             </div>
-          ) : null}
-          {visiblePrimary.map((item) => {
-            const Icon = item.icon;
-            const active = cleanPath(item.href) === current;
-            return (
+          ) : (
+            <nav
+              aria-label="Navegação rápida"
+              className="order-3 flex w-full items-center gap-4 overflow-x-auto border-t border-[#CECECE]/70 py-2 text-[13px] lg:order-none lg:w-auto lg:border-t-0 lg:py-0"
+            >
               <Link
-                key={item.href}
-                href={item.href}
-                title={collapsed ? item.label : undefined}
-                className={cn(
-                  "flex h-8 items-center gap-2.5 rounded-md px-2 text-[13px] transition-colors",
-                  active
-                    ? "bg-elevated font-medium text-text-primary shadow-[inset_2px_0_0_0_var(--semantic-action)]"
-                    : "text-text-secondary hover:bg-elevated/60 hover:text-text-primary",
-                )}
+                href="/"
+                className="font-medium text-[#1A65A6] hover:underline whitespace-nowrap"
               >
-                <Icon
-                  size={15}
-                  strokeWidth={1.5}
-                  className={cn("shrink-0", active ? "text-action" : "text-text-muted")}
-                />
-                {!collapsed ? <span className="truncate">{item.label}</span> : null}
+                ← Triagem de editais
               </Link>
-            );
-          })}
+              <span className="text-[#CECECE]">|</span>
+              {visibleWorkspace.map((item) => {
+                const active = cleanPath(item.href) === current;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={cn(
+                      "whitespace-nowrap transition-colors",
+                      active
+                        ? "font-semibold text-[#1A65A6] underline decoration-[#1D70B8] decoration-2 underline-offset-4"
+                        : "text-[#484949] hover:text-[#0B0C0C]",
+                    )}
+                  >
+                    {item.label}
+                  </Link>
+                );
+              })}
+            </nav>
+          )}
 
-          {/* Consultas Avulsas (recolhível) */}
-          <div className="mt-3 border-t border-border-default/60 pt-2">
-            {!collapsed ? (
+          {/* Direita: Ferramentas / Workspace + Cmd+K + Health + Sair */}
+          <div className="flex shrink-0 items-center gap-2">
+            {/* Popover Menu de Ferramentas / Workspace */}
+            <div ref={menuRef} className="relative">
               <button
                 type="button"
-                onClick={() => setToolsOpen((v) => !v)}
-                className="flex w-full items-center justify-between rounded px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-text-muted hover:text-text-secondary cursor-pointer"
-              >
-                <span>Consultas Avulsas</span>
-                {showTools ? (
-                  <ChevronDown size={12} strokeWidth={1.5} />
-                ) : (
-                  <ChevronRight size={12} strokeWidth={1.5} />
+                aria-expanded={menuOpen}
+                aria-haspopup="menu"
+                onClick={() => setMenuOpen((v) => !v)}
+                className={cn(
+                  "inline-flex h-8 items-center gap-1.5 rounded border px-2.5 text-[12px] font-medium transition-colors cursor-pointer",
+                  menuOpen
+                    ? "border-[#0B0C0C] bg-[#F4F8FB] text-[#0B0C0C]"
+                    : "border-[#CECECE] bg-white text-[#484949] hover:border-[#0B0C0C] hover:text-[#0B0C0C]",
                 )}
+              >
+                <LayoutGrid size={13} strokeWidth={1.5} className="text-[#1A65A6]" />
+                <span className="hidden sm:inline">Workspace</span>
+                <ChevronDown size={12} strokeWidth={1.5} />
               </button>
-            ) : null}
 
-            {showTools || collapsed ? (
-              <div className="mt-0.5 flex flex-col gap-0.5">
-                {visibleSecondary.map((item) => {
-                  const Icon = item.icon;
-                  const active = cleanPath(item.href) === current;
-                  return (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      title={collapsed ? item.label : undefined}
-                      className={cn(
-                        "flex h-8 items-center gap-2.5 rounded-md px-2 text-[12px] transition-colors",
-                        active
-                          ? "bg-elevated font-medium text-text-primary shadow-[inset_2px_0_0_0_var(--semantic-action)]"
-                          : "text-text-muted hover:bg-elevated/60 hover:text-text-primary",
-                      )}
-                    >
-                      <Icon
-                        size={14}
-                        strokeWidth={1.5}
-                        className={cn("shrink-0", active ? "text-action" : "text-text-muted")}
-                      />
-                      {!collapsed ? <span className="truncate">{item.label}</span> : null}
-                    </Link>
-                  );
-                })}
-              </div>
-            ) : null}
-          </div>
-        </nav>
-
-        {/* User Footer */}
-        <div className="border-t border-border-default p-2.5">
-          {isLoading ? (
-            <Skeleton className="h-9 w-full" />
-          ) : user ? (
-            <div className="flex items-center justify-between gap-2">
-              {!collapsed ? (
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-[12px] font-medium text-text-primary">
-                    {user.name}
+              {menuOpen ? (
+                <div
+                  role="menu"
+                  className="absolute right-0 top-10 z-50 w-64 border border-[#CECECE] bg-white p-1.5 shadow-sm"
+                >
+                  <div className="border-b border-[#CECECE] px-2.5 py-2">
+                    <div className="truncate text-[12px] font-semibold text-[#0B0C0C]">
+                      {workspace.region_name}
+                    </div>
+                    <div className="mt-0.5 flex items-center justify-between text-[11px] text-[#505A5F]">
+                      <span>{user ? user.name : "Sessão local"}</span>
+                      <span className="font-mono-num uppercase">{workspace.uf}</span>
+                    </div>
                   </div>
-                  <div className="mt-0.5 flex items-center gap-1.5">
-                    <Badge variant={roleBadgeVariant(user.role)}>{user.role}</Badge>
-                    <span className="truncate font-mono-num text-[10px] text-text-muted">
-                      {user.tenant_id}
-                    </span>
+
+                  <div className="py-1">
+                    <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.06em] text-[#505A5F]">
+                      Mesa &amp; Gestão
+                    </div>
+                    {visibleWorkspace.map((item) => {
+                      const Icon = item.icon;
+                      const active = cleanPath(item.href) === current;
+                      return (
+                        <Link
+                          key={item.href}
+                          href={item.href}
+                          role="menuitem"
+                          onClick={() => setMenuOpen(false)}
+                          className={cn(
+                            "flex items-center gap-2.5 px-2.5 py-1.5 text-[13px] transition-colors",
+                            active
+                              ? "bg-[#F4F8FB] font-semibold text-[#1A65A6]"
+                              : "text-[#0B0C0C] hover:bg-[#F3F3F3]",
+                          )}
+                        >
+                          <Icon
+                            size={14}
+                            strokeWidth={1.5}
+                            className={active ? "text-[#1D70B8]" : "text-[#505A5F]"}
+                          />
+                          <span>{item.label}</span>
+                        </Link>
+                      );
+                    })}
+                  </div>
+
+                  <div className="border-t border-[#CECECE] py-1">
+                    <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.06em] text-[#505A5F]">
+                      Consultas Avulsas
+                    </div>
+                    {visibleExtra.map((item) => {
+                      const Icon = item.icon;
+                      const active = cleanPath(item.href) === current;
+                      return (
+                        <Link
+                          key={item.href}
+                          href={item.href}
+                          role="menuitem"
+                          onClick={() => setMenuOpen(false)}
+                          className={cn(
+                            "flex items-center gap-2.5 px-2.5 py-1.5 text-[12px] transition-colors",
+                            active
+                              ? "bg-[#F4F8FB] font-semibold text-[#1A65A6]"
+                              : "text-[#484949] hover:bg-[#F3F3F3] hover:text-[#0B0C0C]",
+                          )}
+                        >
+                          <Icon
+                            size={13}
+                            strokeWidth={1.5}
+                            className={active ? "text-[#1D70B8]" : "text-[#505A5F]"}
+                          />
+                          <span>{item.label}</span>
+                        </Link>
+                      );
+                    })}
                   </div>
                 </div>
               ) : null}
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => void logout()}
-                title="Sair"
-                aria-label="Sair"
-              >
-                <LogOut size={14} strokeWidth={1.5} />
-              </Button>
             </div>
-          ) : (
-            <Link href="/login/" className="block">
-              <Button variant="outline" size="sm" className="w-full">
-                {collapsed ? "→" : "Entrar"}
-              </Button>
-            </Link>
-          )}
-        </div>
-      </aside>
 
-      {/* Main Column */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/* Topbar */}
-        <header className="sticky top-0 z-20 flex h-12 items-center justify-between gap-3 border-b border-border-default bg-surface px-5">
-          <div className="flex items-center gap-2 text-[13px]">
-            <Link
-              href="/settings/"
-              title="Configurar Macrorregião e Nichos"
-              className="inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-text-muted transition-colors hover:bg-elevated hover:text-text-primary"
-            >
-              <span>{workspace.region_name}</span>
-              {workspace.enabled_niches.length > 0 && workspace.enabled_niches.length < 8 ? (
-                <span className="font-mono-num text-[10px] text-action">
-                  ({workspace.enabled_niches.length}/8 nichos)
-                </span>
-              ) : null}
-            </Link>
-            <span className="text-text-muted">/</span>
-            <span className="font-medium text-text-primary">
-              {activeNav?.label ?? "Terminal"}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2.5">
+            {/* Botão Command Palette (⌘K) */}
             <button
               type="button"
               onClick={() => setCmdOpen(true)}
-              className="flex h-8 w-56 items-center justify-between rounded-md border border-border-default bg-canvas px-2.5 text-[12px] text-text-muted transition-colors hover:border-border-strong hover:text-text-secondary cursor-pointer"
+              title="Abrir busca rápida (⌘K)"
+              aria-label="Abrir busca rápida (Cmd+K)"
+              className="inline-flex h-8 items-center gap-1 rounded border border-[#CECECE] bg-[#F3F3F3] px-2 font-mono-num text-[11px] font-medium text-[#484949] transition-colors hover:border-[#0B0C0C] hover:text-[#0B0C0C] cursor-pointer"
             >
-              <span className="inline-flex items-center gap-1.5 truncate">
-                <Search size={13} strokeWidth={1.5} />
-                <span>Buscar rota, CNPJ, CATMAT...</span>
-              </span>
-              <span className="inline-flex items-center gap-0.5 font-mono-num text-[10px] text-text-muted">
-                <CommandIcon size={10} strokeWidth={1.5} />K
-              </span>
+              <CommandIcon size={11} strokeWidth={1.75} />
+              <span>K</span>
             </button>
 
-            {health.isSuccess ? (
-              <Badge variant="positive">
-                <Activity size={11} strokeWidth={1.75} />
-                API OK
-              </Badge>
+            {/* Indicador discreto de health */}
+            <span
+              title={health.isSuccess ? "API online" : "API indisponível"}
+              aria-label={health.isSuccess ? "API online" : "API indisponível"}
+              className={cn(
+                "inline-flex h-2.5 w-2.5 shrink-0 rounded-full",
+                health.isSuccess ? "bg-[#00703C]" : "bg-[#9E1C28]",
+              )}
+            />
+
+            {/* Sair / Entrar */}
+            {isLoading ? null : user ? (
+              <button
+                type="button"
+                onClick={() => void logout()}
+                title="Sair"
+                aria-label="Sair"
+                className="inline-flex h-8 items-center gap-1 rounded border border-transparent px-2 text-[12px] font-medium text-[#484949] transition-colors hover:border-[#CECECE] hover:bg-[#F3F3F3] hover:text-[#0B0C0C] cursor-pointer"
+              >
+                <LogOut size={13} strokeWidth={1.5} />
+                <span className="hidden sm:inline">Sair</span>
+              </button>
             ) : (
-              <Badge variant="warning">API Offline</Badge>
+              <Link
+                href="/login/"
+                className="inline-flex h-8 items-center rounded border border-[#CECECE] px-2.5 text-[12px] font-medium text-[#0B0C0C] hover:border-[#0B0C0C]"
+              >
+                Entrar
+              </Link>
             )}
           </div>
-        </header>
+        </div>
+      </header>
 
-        {/* Content */}
-        <main className="mx-auto w-full max-w-[1600px] flex-1 p-5">{children}</main>
-      </div>
+      <main className="mx-auto w-full max-w-7xl flex-1 px-6 py-8">{children}</main>
 
       <CommandPalette open={cmdOpen} onOpenChange={setCmdOpen} />
     </div>

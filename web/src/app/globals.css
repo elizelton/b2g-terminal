@@ -8,37 +8,51 @@
   --color-surface: var(--bg-surface);
   --color-elevated: var(--bg-elevated);
   --color-subtle: var(--bg-subtle);
+  --color-callout-warn: var(--bg-callout-warn);
 
   --color-border-default: var(--border-default);
   --color-border-strong: var(--border-strong);
+  --color-border-info: var(--border-info);
 
   --color-text-primary: var(--text-primary);
   --color-text-secondary: var(--text-secondary);
   --color-text-muted: var(--text-muted);
 
   --color-action: var(--semantic-action);
+  --color-action-dark: var(--semantic-action-dark);
   --color-positive: var(--semantic-positive);
+  --color-positive-hover: var(--semantic-positive-hover);
+  --color-positive-bg: var(--semantic-positive-bg);
   --color-warning: var(--semantic-warning);
+  --color-warning-bg: var(--semantic-warning-bg);
   --color-critical: var(--semantic-critical);
+  --color-critical-bg: var(--semantic-critical-bg);
 }
 
 :root {
-  --bg-canvas: #09090b;
-  --bg-surface: #111113;
-  --bg-elevated: #18181b;
-  --bg-subtle: #222226;
+  --bg-canvas: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f4f8fb;
+  --bg-subtle: #f3f3f3;
+  --bg-callout-warn: #fffdf2;
 
-  --border-default: #27272a;
-  --border-strong: #3f3f46;
+  --border-default: #cecece;
+  --border-strong: #0b0c0c;
+  --border-info: #8eb8dc;
 
-  --text-primary: #fafafa;
-  --text-secondary: #a1a1aa;
-  --text-muted: #71717a;
+  --text-primary: #0b0c0c;
+  --text-secondary: #484949;
+  --text-muted: #505a5f;
 
-  --semantic-action: #38bdf8;
-  --semantic-positive: #34d399;
-  --semantic-warning: #fbbf24;
-  --semantic-critical: #fb7185;
+  --semantic-action: #1d70b8;
+  --semantic-action-dark: #1a65a6;
+  --semantic-positive: #00703c;
+  --semantic-positive-hover: #005a30;
+  --semantic-positive-bg: #cce2d8;
+  --semantic-warning: #625100;
+  --semantic-warning-bg: #fff7bf;
+  --semantic-critical: #9e1c28;
+  --semantic-critical-bg: #fadbd8;
 }
 
 * {
@@ -60,8 +74,8 @@ body {
 }
 
 ::selection {
-  background-color: rgba(56, 189, 248, 0.22);
-  color: #fafafa;
+  background-color: rgba(29, 112, 184, 0.18);
+  color: #0b0c0c;
 }
 
 ::-webkit-scrollbar {
@@ -70,7 +84,7 @@ body {
 }
 
 ::-webkit-scrollbar-track {
-  background: var(--bg-canvas);
+  background: var(--bg-subtle);
 }
 
 ::-webkit-scrollbar-thumb {
@@ -79,5 +93,5 @@ body {
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--border-strong);
+  background: var(--text-muted);
 }
