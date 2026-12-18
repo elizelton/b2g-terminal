@@ -322,12 +322,40 @@ export interface TenderDossierResponse {
 
 export type DecisionStatus = "watching" | "bidding" | "won" | "discarded";
 
+export interface DecisionSimulationItem {
+  numero_item: number;
+  descricao: string;
+  quantidade: number;
+  estimated_total: number;
+  p50_total: number | null;
+  cost_total: number;
+  bid_total: number;
+}
+
+export interface DecisionSimulationPayload {
+  estimated_total: number;
+  cost_total: number;
+  bid_total: number;
+  margin_pct: number;
+  items?: DecisionSimulationItem[];
+}
+
+export interface DecisionChecklistItem {
+  id: string;
+  title: string;
+  detail: string;
+  source: string;
+  status: "pending" | "validated";
+}
+
 export interface TenderDecisionRecord {
   tenant_id: string;
   numero_controle_pncp: string;
   status: DecisionStatus;
   target_bid_value: number;
   notes: string;
+  simulation?: DecisionSimulationPayload;
+  checklist?: DecisionChecklistItem[];
   updated_by: string;
   updated_at: string;
 }
@@ -337,6 +365,8 @@ export interface TenderDecisionInput {
   status: DecisionStatus;
   target_bid_value?: number;
   notes?: string;
+  simulation?: DecisionSimulationPayload;
+  checklist?: DecisionChecklistItem[];
 }
 
 export interface ListDecisionsResponse {

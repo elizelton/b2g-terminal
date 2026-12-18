@@ -1,137 +1,122 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
+import { ArrowLeft, ArrowRight, Lock } from "lucide-react";
 import {
-  ArrowLeft,
-  ArrowRight,
-  Bookmark,
-  CheckCircle2,
-  Lock,
-  Save,
-  Scale,
-  Trophy,
-  XCircle,
-} from "lucide-react";
+  AnalyzeEditorialHeader,
+  SummaryMetricRow,
+  formatPctBR,
+  resolveObjetoTitle,
+} from "@/components/analyze/decision-shared";
 import { type AnalyzeStepKey } from "@/components/analyze/step-review";
 import {
+  type DecisionChecklistItem,
   type DecisionStatus,
   type EditalAuditResult,
   type TenderDossierResponse,
 } from "@/lib/api";
-import { formatBRL } from "@/lib/format";
+import { formatBRL, formatDateBR } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 interface StepDecisionProps {
   dossier: TenderDossierResponse;
   audit: EditalAuditResult | null;
+  checklistPreview: DecisionChecklistItem[];
   totalEstimated: number;
-  totalCost: number;
   totalBid: number;
   marginPct: number;
   canEdit: boolean;
   statusDraft: DecisionStatus;
-  targetBidText: string;
   notesDraft: string;
-  savedNotice: string;
   errorNotice: string;
   isSaving: boolean;
   onChangeStatus: (next: DecisionStatus) => void;
-  onChangeTargetBid: (next: string) => void;
   onChangeNotes: (next: string) => void;
   onSave: () => void;
   onGoStep: (step: AnalyzeStepKey) => void;
 }
 
-const STATUS_OPTIONS: {
-  id: DecisionStatus;
-  label: string;
-  hint: string;
-  icon: typeof Bookmark;
+const DECISION_CHOICES: {
+  status: "bidding" | "discarded";
+  title: string;
+  description: string;
 }[] = [
   {
-    id: "watching",
-    label: "Acompanhar",
-    hint: "Monitorar edital",
-    icon: Bookmark,
+    status: "bidding",
+    title: "Participar",
+    description: "Encaminha o edital para o funil de propostas.",
   },
   {
-    id: "bidding",
-    label: "Montar proposta",
-    hint: "Seguir para disputa",
-    icon: Scale,
-  },
-  {
-    id: "won",
-    label: "Ganho",
-    hint: "Vencemos a licitação",
-    icon: Trophy,
-  },
-  {
-    id: "discarded",
-    label: "Descartar",
-    hint: "Não participar",
-    icon: XCircle,
+    status: "discarded",
+    title: "Não participar",
+    description: "Registra o motivo e encerra a análise deste edital.",
   },
 ];
-
-function formatPctBR(value: number): string {
-  return `${value.toFixed(1).replace(".", ",")}%`;
-}
 
 export function StepDecision({
   dossier,
   audit,
+  checklistPreview,
   totalEstimated,
-  totalCost,
   totalBid,
   marginPct,
   canEdit,
   statusDraft,
-  targetBidText,
   notesDraft,
-  savedNotice,
   errorNotice,
   isSaving,
   onChangeStatus,
-  onChangeTargetBid,
   onChangeNotes,
   onSave,
   onGoStep,
 }: StepDecisionProps) {
-  const { tender, decision } = dossier;
-  const marginPositive = marginPct > 0;
-  const parsedBidInput = Number(targetBidText.replace(",", ".")) || 0;
-  const bidDiffersFromSim =
-    totalBid > 0 && Math.abs(parsedBidInput - totalBid) >= 0.01;
+  const { tender } = dossier;
+  const [validationError, setValidationError] = useState<string>("");
+
+  const isDiscard = statusDraft === "discarded";
+  const isParticipate = statusDraft === "bidding" || statusDraft === "won";
+  const objetoTitle = resolveObjetoTitle(dossier, audit);
+  const displayedError = validationError || errorNotice;
+
+  const handleSubmit = () => {
+    if (!canEdit || isSaving) return;
+
+    if (!isParticipate && !isDiscard) {
+      setValidationError(
+        'Selecione "Participar" ou "Não participar" antes de registrar a decisão.',
+      );
+      return;
+    }
+
+    if (isDiscard && !notesDraft.trim()) {
+      setValidationError(
+        'Informe a justificativa antes de registrar "Não participar".',
+      );
+      return;
+    }
+
+    setValidationError("");
+    onSave();
+  };
 
   return (
     <>
       <div className="space-y-6 pb-24">
-        {/* Header Editorial */}
-        <header className="space-y-2 border-b border-[#CECECE] pb-5">
-          <div className="text-[12px] font-semibold uppercase tracking-wide text-[#1A65A6]">
-            PNCP {tender.numero_controle_pncp} / {tender.municipio_nome || tender.uf} · {tender.uf}
-          </div>
-          <h1 className="text-[32px] font-bold leading-tight tracking-tight text-[#0B0C0C] md:text-[42px]">
-            Decisão
-          </h1>
-          <p className="text-[15px] text-[#484949]">
-            Registre a decisão da equipe com base na revisão do edital e na simulação de lance.
-          </p>
-          <p className="pt-1 text-[14px] font-semibold text-[#0B0C0C]">
-            {audit?.structured?.objeto_resumido?.trim() || tender.objeto_compra} ·{" "}
-            {tender.orgao_razao_social}
-          </p>
-        </header>
+        <AnalyzeEditorialHeader
+          dossier={dossier}
+          audit={audit}
+          title="Registro da decisão"
+          subtitle="Registre se a empresa vai avançar com a oportunidade. A recomendação da triagem não substitui sua decisão."
+        />
 
-        {/* Grid 2 colunas */}
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          {/* Coluna Esquerda: Formulário da Decisão */}
-          <div className="lg:col-span-8">
+          {/* Coluna Esquerda */}
+          <div className="space-y-5 lg:col-span-8">
             <section className="border border-[#CECECE] bg-white p-6">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-[20px] font-bold tracking-tight text-[#0B0C0C]">
-                  Registrar decisão na esteira
+                  Qual é a decisão da empresa?
                 </h2>
                 {!canEdit ? (
                   <span className="inline-flex items-center gap-1.5 bg-[#F3F3F3] px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-[#505A5F]">
@@ -141,202 +126,185 @@ export function StepDecision({
                 ) : null}
               </div>
 
-              {/* Status da decisão */}
-              <div className="mt-5">
-                <div className="text-[12px] font-semibold uppercase tracking-wide text-[#505A5F]">
-                  Estágio na esteira
-                </div>
-                <div className="mt-2.5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  {STATUS_OPTIONS.map((opt) => {
-                    const Icon = opt.icon;
-                    const active = statusDraft === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        disabled={!canEdit}
-                        onClick={() => onChangeStatus(opt.id)}
+              <div
+                role="radiogroup"
+                aria-label="Qual é a decisão da empresa?"
+                className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2"
+              >
+                {DECISION_CHOICES.map((choice) => {
+                  const selected =
+                    choice.status === "bidding" ? isParticipate : isDiscard;
+                  return (
+                    <button
+                      key={choice.status}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      disabled={!canEdit}
+                      onClick={() => {
+                        setValidationError("");
+                        onChangeStatus(choice.status);
+                      }}
+                      className={cn(
+                        "flex items-start gap-3.5 border p-4 text-left transition-colors",
+                        canEdit
+                          ? "cursor-pointer"
+                          : "cursor-not-allowed opacity-70",
+                        selected
+                          ? "border-2 border-[#1D70B8] bg-[#F4F8FB]"
+                          : "border-[#CECECE] bg-white hover:border-[#0B0C0C]",
+                      )}
+                    >
+                      <span
+                        aria-hidden="true"
                         className={cn(
-                          "flex flex-col items-start gap-1 border p-3.5 text-left transition-colors",
-                          canEdit
-                            ? "cursor-pointer"
-                            : "cursor-not-allowed opacity-70",
-                          active
-                            ? "border-2 border-[#1D70B8] bg-[#F4F8FB] text-[#0B0C0C]"
-                            : "border-[#CECECE] bg-white text-[#484949] hover:border-[#0B0C0C] hover:text-[#0B0C0C]",
+                          "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2",
+                          selected
+                            ? "border-[#1D70B8] bg-white"
+                            : "border-[#505A5F] bg-white",
                         )}
                       >
-                        <Icon
-                          size={16}
-                          strokeWidth={1.75}
-                          className={active ? "text-[#1A65A6]" : "text-[#505A5F]"}
-                        />
-                        <span className="mt-1 text-[13px] font-semibold text-[#0B0C0C]">
-                          {opt.label}
+                        {selected ? (
+                          <span className="h-2.5 w-2.5 rounded-full bg-[#1D70B8]" />
+                        ) : null}
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block text-[15px] font-bold text-[#0B0C0C]">
+                          {choice.title}
                         </span>
-                        <span className="text-[11px] text-[#505A5F]">
-                          {opt.hint}
+                        <span className="mt-1 block text-[13px] leading-snug text-[#484949]">
+                          {choice.description}
                         </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Lance alvo */}
-              <div className="mt-5">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <label
-                    htmlFor="target-bid-input"
-                    className="text-[12px] font-semibold uppercase tracking-wide text-[#505A5F]"
-                  >
-                    Lance alvo definido (R$)
-                  </label>
-                  {canEdit && bidDiffersFromSim ? (
-                    <button
-                      type="button"
-                      onClick={() => onChangeTargetBid(totalBid.toFixed(2))}
-                      className="text-[12px] font-semibold text-[#1A65A6] underline underline-offset-2 hover:text-[#0B0C0C] cursor-pointer"
-                    >
-                      Usar lance simulado ({formatBRL(totalBid)})
+                      </span>
                     </button>
-                  ) : null}
-                </div>
-                <input
-                  id="target-bid-input"
-                  type="text"
-                  inputMode="decimal"
-                  value={targetBidText}
-                  disabled={!canEdit}
-                  onChange={(e) => onChangeTargetBid(e.target.value)}
-                  placeholder={totalBid > 0 ? totalBid.toFixed(2) : "Ex: 120000.00"}
-                  className="mt-2 w-full border-2 border-[#0B0C0C] bg-white px-3 py-2 font-mono-num text-[15px] font-medium text-[#0B0C0C] focus:outline-none focus:ring-2 focus:ring-[#1D70B8] disabled:bg-[#F3F3F3] disabled:text-[#505A5F]"
-                />
+                  );
+                })}
               </div>
 
-              {/* Justificativa */}
-              <div className="mt-5">
+              <div className="mt-6">
                 <label
                   htmlFor="decision-notes-input"
-                  className="text-[12px] font-semibold uppercase tracking-wide text-[#505A5F]"
+                  className="block text-[13px] font-bold text-[#0B0C0C]"
                 >
-                  Justificativa e próximo passo da equipe
+                  Justificativa
                 </label>
                 <textarea
                   id="decision-notes-input"
-                  rows={3}
+                  rows={4}
                   value={notesDraft}
                   disabled={!canEdit}
-                  onChange={(e) => onChangeNotes(e.target.value)}
-                  placeholder="Ex: Margem validada com frete CIF incluso, providenciar certidões e proposta até sexta."
-                  className="mt-2 w-full border-2 border-[#0B0C0C] bg-white px-3 py-2 text-[14px] text-[#0B0C0C] focus:outline-none focus:ring-2 focus:ring-[#1D70B8] disabled:bg-[#F3F3F3] disabled:text-[#505A5F]"
+                  aria-required={isDiscard}
+                  aria-invalid={Boolean(
+                    validationError && isDiscard && !notesDraft.trim(),
+                  )}
+                  onChange={(e) => {
+                    if (validationError) setValidationError("");
+                    onChangeNotes(e.target.value);
+                  }}
+                  placeholder={
+                    isDiscard
+                      ? "Descreva o motivo de não participar (ex.: prazo inviável, margem insuficiente ou exigência técnica)."
+                      : "Ex.: Margem validada com frete incluso; seguir para separação de documentos."
+                  }
+                  className="mt-2 w-full border-2 border-[#0B0C0C] bg-white px-3 py-2.5 text-[14px] text-[#0B0C0C] focus:outline-none focus:ring-2 focus:ring-[#1D70B8] disabled:bg-[#F3F3F3] disabled:text-[#505A5F]"
                 />
+                <p className="mt-1.5 text-[12px] text-[#505A5F]">
+                  Obrigatória ao escolher &ldquo;Não participar&rdquo;.
+                </p>
               </div>
 
-              {savedNotice ? (
-                <div className="mt-4 flex items-center gap-2 border-l-4 border-[#00703C] bg-[#CCE2D8] px-4 py-3 text-[13px] font-semibold text-[#005A30]">
-                  <CheckCircle2 size={16} strokeWidth={2} />
-                  <span>{savedNotice}</span>
-                </div>
-              ) : null}
-
-              {errorNotice ? (
-                <div className="mt-4 border-l-4 border-[#9E1C28] bg-[#FADBD8] px-4 py-3 text-[13px] font-semibold text-[#9E1C28]">
-                  {errorNotice}
-                </div>
-              ) : null}
-
-              <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-[#CECECE] pt-4">
-                <Link
-                  href="/pipeline/"
-                  className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#1A65A6] underline underline-offset-2 hover:text-[#0B0C0C]"
+              {displayedError ? (
+                <div
+                  role="alert"
+                  className="mt-4 border-l-4 border-[#9E1C28] bg-[#FADBD8] px-4 py-3 text-[13px] font-semibold text-[#9E1C28]"
                 >
-                  <span>Abrir funil completo</span>
-                  <ArrowRight size={13} strokeWidth={1.75} />
-                </Link>
+                  {displayedError}
+                </div>
+              ) : null}
+            </section>
 
-                {canEdit ? (
-                  <button
-                    type="button"
-                    disabled={isSaving}
-                    onClick={onSave}
-                    className="inline-flex items-center gap-2 bg-[#00703C] px-5 py-2.5 text-[14px] font-semibold text-white transition-colors hover:bg-[#005A30] disabled:opacity-55 cursor-pointer"
-                  >
-                    <Save size={15} strokeWidth={1.75} />
-                    <span>{isSaving ? "Salvando..." : "Salvar decisão"}</span>
-                  </button>
-                ) : null}
+            {/* Card abaixo: O QUE ACONTECE DEPOIS */}
+            <section className="border border-[#CECECE] bg-white p-6">
+              <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#1A65A6]">
+                O QUE ACONTECE DEPOIS
               </div>
+              {isDiscard ? (
+                <>
+                  <h3 className="mt-2 text-[17px] font-bold text-[#0B0C0C]">
+                    O edital será marcado como descartado
+                  </h3>
+                  <p className="mt-1 text-[14px] text-[#484949]">
+                    A justificativa fica registrada para consulta futura da equipe.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <h3 className="mt-2 text-[17px] font-bold text-[#0B0C0C]">
+                    O edital vai para o funil de propostas
+                  </h3>
+                  <p className="mt-1 text-[14px] text-[#484949]">
+                    A equipe pode conferir as pendências e preparar a documentação. Registrar a decisão não envia o lance.
+                  </p>
+                </>
+              )}
             </section>
           </div>
 
-          {/* Coluna Direita (sticky top-6) */}
+          {/* Coluna Direita (sticky) */}
           <aside className="lg:col-span-4 lg:sticky lg:top-6 lg:self-start">
-            {/* Card azul: Cenário Simulado */}
-            <section className="border border-[#8EB8DC] bg-[#F4F8FB] p-5">
-              <div className="text-[12px] font-semibold uppercase tracking-wide text-[#1A65A6]">
-                RESUMO DA SIMULAÇÃO
+            <section className="border border-[#CECECE] bg-white p-5">
+              <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#505A5F]">
+                RESUMO PARA DECIDIR
               </div>
-              <div className="mt-2 font-mono-num text-[28px] font-bold leading-none text-[#0B0C0C]">
-                {formatBRL(totalBid)}
-              </div>
-              <div
-                className={cn(
-                  "mt-2 font-mono-num text-[14px] font-bold",
-                  marginPositive ? "text-[#005A30]" : "text-[#9E1C28]",
-                )}
-              >
-                Margem estimada de {formatPctBR(marginPct)}
-              </div>
+              <h2 className="mt-2 text-[15px] font-bold leading-snug text-[#0B0C0C]">
+                {objetoTitle}
+              </h2>
+              <p className="mt-1 text-[13px] text-[#484949]">
+                {tender.orgao_razao_social} ·{" "}
+                {tender.municipio_nome || tender.uf}/{tender.uf}
+              </p>
 
-              <div className="my-4 border-t border-[#8EB8DC]/50" />
-
-              <dl className="space-y-2 text-[13px]">
-                <div className="flex items-center justify-between gap-2">
-                  <dt className="text-[#484949]">Estimado do edital</dt>
-                  <dd className="font-mono-num font-semibold text-[#0B0C0C]">
-                    {totalEstimated > 0 ? formatBRL(totalEstimated) : "—"}
-                  </dd>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <dt className="text-[#484949]">Custos informados</dt>
-                  <dd className="font-mono-num font-semibold text-[#0B0C0C]">
-                    {formatBRL(totalCost)}
-                  </dd>
-                </div>
+              <dl className="mt-4 divide-y divide-[#CECECE]/70 border-t border-[#CECECE]">
+                <SummaryMetricRow
+                  label="Publicação"
+                  value={formatDateBR(tender.data_publicacao)}
+                />
+                <SummaryMetricRow
+                  label="Teto do edital"
+                  value={totalEstimated > 0 ? formatBRL(totalEstimated) : "—"}
+                />
+                <SummaryMetricRow
+                  label="Lance simulado"
+                  value={formatBRL(totalBid)}
+                  valueClassName="font-bold text-[#1A65A6]"
+                />
+                <SummaryMetricRow
+                  label="Margem estimada"
+                  value={formatPctBR(marginPct)}
+                  valueClassName={cn(
+                    "font-bold",
+                    marginPct > 0 ? "text-[#005A30]" : "text-[#9E1C28]",
+                  )}
+                />
               </dl>
-
-              <button
-                type="button"
-                onClick={() => onGoStep("simulate")}
-                className="mt-4 text-[13px] font-semibold text-[#1A65A6] underline underline-offset-2 hover:text-[#0B0C0C] cursor-pointer"
-              >
-                Ajustar valores na simulação
-              </button>
             </section>
 
-            {/* Card branco: Apoio da Triagem */}
-            <section className="mt-4 border border-[#CECECE] bg-white p-5">
-              <div className="text-[12px] font-semibold uppercase tracking-wide text-[#484949]">
-                PONTUAÇÃO AUTOMÁTICA
+            <section className="mt-4 border border-[#CECECE] bg-[#FFFDF2] p-5">
+              <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#625100]">
+                VALIDAR ANTES DO ENVIO
               </div>
-              <div className="mt-2 font-mono-num text-[18px] font-bold text-[#0B0C0C]">
-                {decision.score_total}/100 · {decision.verdict}
-              </div>
-              {decision.fatores_positivos.length > 0 ? (
-                <ul className="mt-3 space-y-1.5 text-[13px] text-[#005A30]">
-                  {decision.fatores_positivos.slice(0, 2).map((pos, idx) => (
-                    <li key={idx}>• {pos}</li>
-                  ))}
-                </ul>
-              ) : null}
-              {decision.riscos.length > 0 ? (
-                <ul className="mt-2 space-y-1.5 text-[13px] text-[#625100]">
-                  {decision.riscos.slice(0, 2).map((risk, idx) => (
-                    <li key={idx}>• {risk}</li>
-                  ))}
-                </ul>
-              ) : null}
+              <ul className="mt-3 space-y-2.5">
+                {checklistPreview.map((item) => (
+                  <li key={item.id} className="text-[13px] leading-snug">
+                    <div className="font-semibold text-[#0B0C0C]">
+                      {item.title}
+                    </div>
+                    <div className="mt-0.5 text-[12px] text-[#484949]">
+                      {item.detail}
+                    </div>
+                  </li>
+                ))}
+              </ul>
             </section>
           </aside>
         </div>
@@ -347,10 +315,10 @@ export function StepDecision({
         <div className="mx-auto flex h-[72px] max-w-7xl items-center justify-between gap-4 px-6">
           <div className="min-w-0">
             <div className="text-[13px] font-bold text-[#0B0C0C]">
-              Etapa final
+              A decisão fica vinculada ao edital
             </div>
-            <div className="truncate font-mono-num text-[13px] text-[#484949]">
-              Lance simulado: {formatBRL(totalBid)} · margem {formatPctBR(marginPct)}
+            <div className="truncate text-[13px] text-[#484949]">
+              Nenhuma proposta é enviada nesta etapa.
             </div>
           </div>
 
@@ -368,18 +336,18 @@ export function StepDecision({
               <button
                 type="button"
                 disabled={isSaving}
-                onClick={onSave}
-                className="inline-flex shrink-0 items-center gap-2 bg-[#00703C] px-5 py-2.5 text-[14px] font-semibold text-white transition-colors hover:bg-[#005A30] disabled:opacity-55 cursor-pointer"
+                onClick={handleSubmit}
+                className="inline-flex shrink-0 items-center gap-2 bg-[#00703C] px-5 py-2.5 text-[14px] font-semibold text-white transition-colors hover:bg-[#005A30] disabled:opacity-55 cursor-pointer whitespace-nowrap"
               >
-                <Save size={15} strokeWidth={2} />
-                <span>{isSaving ? "Salvando..." : "Salvar decisão"}</span>
+                <span>{isSaving ? "Registrando..." : "Registrar decisão"}</span>
+                <ArrowRight size={15} strokeWidth={2} />
               </button>
             ) : (
               <Link
                 href="/pipeline/"
-                className="inline-flex shrink-0 items-center gap-2 bg-[#00703C] px-5 py-2.5 text-[14px] font-semibold text-white transition-colors hover:bg-[#005A30]"
+                className="inline-flex shrink-0 items-center gap-2 bg-[#00703C] px-5 py-2.5 text-[14px] font-semibold text-white transition-colors hover:bg-[#005A30] whitespace-nowrap"
               >
-                <span>Ver funil</span>
+                <span>Abrir funil</span>
                 <ArrowRight size={15} strokeWidth={2} />
               </Link>
             )}

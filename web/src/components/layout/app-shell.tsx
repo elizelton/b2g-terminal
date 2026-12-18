@@ -72,6 +72,36 @@ function DecisionStepperInner({ current }: { current: string }) {
   const rawStep = (searchParams.get("step") || "").toLowerCase();
   const tenderId = (searchParams.get("id") || "").trim();
 
+  if (
+    current === "/analyze" &&
+    (rawStep === "confirmed" || rawStep === "prepare")
+  ) {
+    const currentLabel =
+      rawStep === "confirmed"
+        ? "Decisão registrada"
+        : "Preparação da proposta";
+
+    return (
+      <nav
+        aria-label="Navegação pós-decisão"
+        className="flex h-16 items-center gap-2.5 overflow-x-auto text-[13px]"
+      >
+        <Link
+          href="/pipeline/"
+          className="font-semibold uppercase tracking-[0.04em] text-[#1A65A6] hover:underline whitespace-nowrap"
+        >
+          FUNIL DE PROPOSTAS
+        </Link>
+        <span className="text-[#505A5F]" aria-hidden="true">
+          /
+        </span>
+        <span className="font-bold text-[#0B0C0C] whitespace-nowrap">
+          {currentLabel}
+        </span>
+      </nav>
+    );
+  }
+
   const activeKey =
     current === "/"
       ? "triage"
