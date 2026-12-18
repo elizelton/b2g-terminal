@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
+  ArrowLeft,
   Box,
   Check,
   Cpu,
@@ -9,9 +11,7 @@ import {
   HardHat,
   HeartPulse,
   Lock,
-  MapPin,
   Save,
-  SlidersHorizontal,
   Sparkles,
   Truck,
   Utensils,
@@ -19,10 +19,6 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/components/providers/auth-provider";
 import { useWorkspace } from "@/components/providers/workspace-provider";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -47,8 +43,17 @@ const MACROREGION_PRESETS: MacroregionPreset[] = [
     id: "campos-gerais",
     region_name: "Campos Gerais · PR",
     uf: "PR",
-    ibge_codes: ["4119905", "4104907", "4104659", "4117701", "4127106", "4112009", "4101309"],
-    subtitle: "Ponta Grossa, Castro, Carambeí, Palmeira, Telêmaco Borba, Jaguariaíva, Arapoti",
+    ibge_codes: [
+      "4119905",
+      "4104907",
+      "4104659",
+      "4117701",
+      "4127106",
+      "4112009",
+      "4101309",
+    ],
+    subtitle:
+      "Ponta Grossa, Castro, Carambeí, Palmeira, Telêmaco Borba, Jaguariaíva, Arapoti",
   },
   {
     id: "curitiba-rmc",
@@ -84,22 +89,44 @@ const NICHE_ICONS: Record<string, LucideIcon> = {
   suprimentos: Box,
 };
 
+function formatTaxInput(rate?: number): string {
+  const val = rate ?? 6.0;
+  return Number.isInteger(val) ? String(val) : String(val).replace(".", ",");
+}
+
+function parseTaxInput(raw: string): number {
+  const normalized = raw.trim().replace(",", ".");
+  const n = Number(normalized);
+  if (!Number.isFinite(n) || Number.isNaN(n)) return 6.0;
+  return Math.round(Math.min(99.9, Math.max(0, n)) * 100) / 100;
+}
+
 export function WorkspaceSettings() {
   const { user, hasRole } = useAuth();
-  const { workspace, niches, isLoading, isSaving, saveWorkspace } = useWorkspace();
+  const { workspace, niches, isLoading, isSaving, saveWorkspace } =
+    useWorkspace();
   const canEdit = hasRole("analyst", "admin");
 
   const [regionName, setRegionName] = useState(workspace.region_name);
   const [uf, setUf] = useState(workspace.uf);
   const [ibgeText, setIbgeText] = useState(workspace.ibge_codes.join(", "));
-  const [enabledNiches, setEnabledNiches] = useState<string[]>(workspace.enabled_niches);
-  const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [enabledNiches, setEnabledNiches] = useState<string[]>(
+    workspace.enabled_niches,
+  );
+  const [taxRateText, setTaxRateText] = useState<string>(() =>
+    formatTaxInput(workspace.tax_rate_pct),
+  );
+  const [feedback, setFeedback] = useState<{
+    type: "ok" | "err";
+    text: string;
+  } | null>(null);
 
   useEffect(() => {
     setRegionName(workspace.region_name);
     setUf(workspace.uf);
     setIbgeText(workspace.ibge_codes.join(", "));
     setEnabledNiches(workspace.enabled_niches);
+    setTaxRateText(formatTaxInput(workspace.tax_rate_pct));
   }, [workspace]);
 
   const parsedIBGEs = useMemo(
@@ -116,7 +143,7 @@ export function WorkspaceSettings() {
     setFeedback(null);
     setEnabledNiches((prev) => {
       if (prev.includes(slug)) {
-        if (prev.length === 1) return prev; // manter ao menos 1 nicho ativo
+        if (prev.length === 1) return prev;
         return prev.filter((item) => item !== slug);
       }
       return [...prev, slug];
@@ -134,19 +161,24 @@ export function WorkspaceSettings() {
   const handleSave = async () => {
     if (!canEdit) return;
     setFeedback(null);
+    const parsedTax = parseTaxInput(taxRateText);
     try {
       const saved = await saveWorkspace({
-        region_name: regionName.trim() || `Macrorregião · ${uf.trim().toUpperCase()}`,
-        uf: uf.trim().toUpperCase(),
+        region_name:
+          regionName.trim() || `Macrorregião · ${uf.trim().toUpperCase()}`,
+        uf: uf.trim().toUpperCase() || "PR",
         ibge_codes: parsedIBGEs,
         enabled_niches: enabledNiches,
+        tax_rate_pct: parsedTax,
       });
+      setTaxRateText(formatTaxInput(saved.tax_rate_pct ?? parsedTax));
       setFeedback({
         type: "ok",
-        text: `Workspace "${saved.region_name}" salvo (${saved.enabled_niches.length} nichos ativos). Sidebar e Radar atualizados.`,
+        text: `Perfil salvo: ${saved.uf} · Simples ${formatTaxInput(saved.tax_rate_pct ?? parsedTax)}%. A barra superior e as simulações foram atualizadas.`,
       });
     } catch (err) {
-      const msg = err instanceof ApiError ? err.message : "Erro ao salvar workspace";
+      const msg =
+        err instanceof ApiError ? err.message : "Erro ao salvar perfil";
       setFeedback({ type: "err", text: msg });
     }
   };
@@ -154,70 +186,108 @@ export function WorkspaceSettings() {
   const allSlugs = useMemo(() => niches.map((n) => n.slug), [niches]);
 
   return (
-    <div className="flex flex-col gap-5">
-      {/* Header (1 Tela = 1 Pergunta) */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <span className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border-default bg-surface">
-            <SlidersHorizontal size={16} strokeWidth={1.5} className="text-action" />
-          </span>
-          <div>
-            <h1 className="text-lg font-semibold leading-tight tracking-[-0.02em] text-text-primary">
-              Workspace · Macrorregião &amp; Nichos B2B
-            </h1>
-            <p className="font-mono-num text-[11px] text-text-muted">
-              TENANT {user?.tenant_id ?? "—"} · DEFINE ONDE E EM QUAIS NICHOS SUA EMPRESA COMPETE
-            </p>
-          </div>
+    <div className="space-y-6 pb-12">
+      {/* Cabeçalho Light Editorial */}
+      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-[#CECECE] pb-5">
+        <div className="space-y-1.5">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#1A65A6] hover:underline"
+          >
+            <ArrowLeft size={14} strokeWidth={1.75} />
+            <span>Voltar às oportunidades</span>
+          </Link>
+          <h1 className="text-[34px] font-bold leading-tight tracking-tight text-[#0B0C0C] md:text-[42px]">
+            Meu Perfil
+          </h1>
+          <p className="text-[15px] text-[#484949]">
+            Configure sua UF de atuação, alíquota do Simples Nacional e segmentos de suprimentos ({user?.tenant_id ?? "tenant"}).
+          </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-3">
           {!canEdit ? (
-            <Badge variant="neutral">
-              <Lock size={11} strokeWidth={1.5} />
+            <span className="inline-flex items-center gap-1.5 border border-[#CECECE] bg-[#F3F3F3] px-3 py-2 text-[12px] font-semibold text-[#505A5F]">
+              <Lock size={12} strokeWidth={1.75} />
               Somente leitura (viewer)
-            </Badge>
+            </span>
           ) : (
-            <Button
-              size="sm"
+            <button
+              type="button"
               onClick={() => void handleSave()}
               disabled={isSaving || enabledNiches.length === 0}
+              className="inline-flex items-center gap-2 bg-[#00703C] px-5 py-2.5 text-[14px] font-semibold text-white transition-colors hover:bg-[#005A30] disabled:opacity-50 cursor-pointer"
             >
-              <Save size={13} strokeWidth={1.5} />
-              {isSaving ? "Salvando..." : "Salvar Workspace"}
-            </Button>
+              <Save size={15} strokeWidth={1.75} />
+              <span>{isSaving ? "Salvando..." : "Salvar Perfil"}</span>
+            </button>
           )}
         </div>
-      </div>
+      </header>
 
       {feedback ? (
         <div
+          role="status"
           className={cn(
-            "rounded-md border px-3.5 py-2.5 text-[13px]",
+            "border-l-4 px-4 py-3 text-[13px] font-medium",
             feedback.type === "ok"
-              ? "border-positive/40 bg-positive/10 text-positive"
-              : "border-critical/40 bg-critical/10 text-critical",
+              ? "border-[#00703C] bg-[#CCE2D8]/50 text-[#005A30]"
+              : "border-[#9E1C28] bg-[#FADBD8] text-[#9E1C28]",
           )}
         >
           {feedback.text}
         </div>
       ) : null}
 
-      {/* Bento Grid 12-col */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        {/* Esquerda (5 cols): Macrorregião */}
-        <Card className="lg:col-span-5">
-          <CardHeader className="border-b border-border-default pb-3">
-            <CardTitle className="flex items-center gap-2 text-[14px]">
-              <MapPin size={15} strokeWidth={1.5} className="text-action" />
-              1. Macrorregião de Atuação
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-4 pt-4">
-            <div className="flex flex-col gap-1.5">
-              <span className="text-[11px] font-medium uppercase tracking-wider text-text-muted">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Esquerda (5 cols): Perfil Fiscal & Macrorregião */}
+        <div className="space-y-6 lg:col-span-5">
+          {/* Card Alíquota Simples Nacional */}
+          <section className="border border-[#8EB8DC] bg-[#F4F8FB] p-5 space-y-3">
+            <h2 className="text-[16px] font-bold text-[#0B0C0C]">
+              1. Regime Tributário (Cálculo de Margem)
+            </h2>
+            <p className="text-[13px] text-[#484949]">
+              Usada como padrão no Raio-X por Item para calcular seu imposto sobre o lance e o preço mínimo de empate.
+            </p>
+            <div>
+              <label
+                htmlFor="tax-rate-input"
+                className="mb-1.5 block text-[12px] font-semibold uppercase tracking-wide text-[#0B0C0C]"
+              >
+                Alíquota do Simples Nacional (%)
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  id="tax-rate-input"
+                  type="text"
+                  inputMode="decimal"
+                  disabled={!canEdit}
+                  value={taxRateText}
+                  onChange={(e) => {
+                    setFeedback(null);
+                    setTaxRateText(e.target.value);
+                  }}
+                  placeholder="6,0"
+                  className="w-32 border-2 border-[#0B0C0C] bg-white px-3 py-2 text-right font-mono-num text-[15px] font-semibold text-[#0B0C0C] focus:outline-none focus:ring-2 focus:ring-[#1D70B8] disabled:bg-[#F3F3F3]"
+                />
+                <span className="font-mono-num text-[14px] font-semibold text-[#484949]">
+                  % sobre o faturamento
+                </span>
+              </div>
+            </div>
+          </section>
+
+          {/* Card Macrorregião */}
+          <section className="border border-[#CECECE] bg-white p-5 space-y-4">
+            <h2 className="text-[16px] font-bold text-[#0B0C0C]">
+              2. Macrorregião de Atuação
+            </h2>
+
+            <div className="space-y-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[#505A5F]">
                 Presets Regionais
-              </span>
+              </div>
               <div className="grid grid-cols-1 gap-2">
                 {MACROREGION_PRESETS.map((preset) => {
                   const selected =
@@ -230,24 +300,33 @@ export function WorkspaceSettings() {
                       disabled={!canEdit}
                       onClick={() => applyPreset(preset)}
                       className={cn(
-                        "flex flex-col items-start rounded-md border px-3 py-2 text-left transition-colors",
-                        canEdit ? "cursor-pointer" : "cursor-not-allowed opacity-70",
+                        "flex flex-col items-start border px-3.5 py-2.5 text-left transition-colors",
+                        canEdit
+                          ? "cursor-pointer"
+                          : "cursor-not-allowed opacity-70",
                         selected
-                          ? "border-action bg-action/10"
-                          : "border-border-default bg-canvas hover:border-border-strong",
+                          ? "border-[#1D70B8] bg-[#F4F8FB]"
+                          : "border-[#CECECE] bg-white hover:border-[#0B0C0C]",
                       )}
                     >
                       <div className="flex w-full items-center justify-between gap-2">
-                        <span className="text-[13px] font-medium text-text-primary">
+                        <span className="text-[13px] font-semibold text-[#0B0C0C]">
                           {preset.region_name}
                         </span>
-                        <Badge variant={selected ? "action" : "neutral"}>
+                        <span
+                          className={cn(
+                            "px-2 py-0.5 font-mono-num text-[11px] font-semibold",
+                            selected
+                              ? "bg-[#1D70B8] text-white"
+                              : "bg-[#F3F3F3] text-[#484949]",
+                          )}
+                        >
                           {preset.ibge_codes.length > 0
                             ? `${preset.ibge_codes.length} mun.`
                             : `UF ${preset.uf}`}
-                        </Badge>
+                        </span>
                       </div>
-                      <span className="mt-0.5 text-[11px] text-text-muted">
+                      <span className="mt-0.5 text-[12px] text-[#505A5F]">
                         {preset.subtitle}
                       </span>
                     </button>
@@ -256,91 +335,103 @@ export function WorkspaceSettings() {
               </div>
             </div>
 
-            <div className="h-px bg-border-default" />
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="sm:col-span-2">
-                <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-text-muted">
-                  Nome da Região (Topbar)
-                </label>
-                <Input
-                  value={regionName}
-                  disabled={!canEdit}
-                  onChange={(e) => setRegionName(e.target.value)}
-                  placeholder="Ex: Campos Gerais · PR"
-                />
+            <div className="border-t border-[#CECECE] pt-4 space-y-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor="region-name-input"
+                    className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#505A5F]"
+                  >
+                    Nome da Região
+                  </label>
+                  <input
+                    id="region-name-input"
+                    type="text"
+                    value={regionName}
+                    disabled={!canEdit}
+                    onChange={(e) => setRegionName(e.target.value)}
+                    placeholder="Ex: Campos Gerais · PR"
+                    className="w-full border-2 border-[#0B0C0C] bg-white px-3 py-2 text-[14px] text-[#0B0C0C] focus:outline-none focus:ring-2 focus:ring-[#1D70B8] disabled:bg-[#F3F3F3]"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="uf-input"
+                    className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#505A5F]"
+                  >
+                    UF
+                  </label>
+                  <input
+                    id="uf-input"
+                    type="text"
+                    value={uf}
+                    disabled={!canEdit}
+                    maxLength={2}
+                    onChange={(e) => setUf(e.target.value.toUpperCase())}
+                    placeholder="PR"
+                    className="w-full border-2 border-[#0B0C0C] bg-white px-3 py-2 font-mono-num text-[14px] font-semibold uppercase text-[#0B0C0C] focus:outline-none focus:ring-2 focus:ring-[#1D70B8] disabled:bg-[#F3F3F3]"
+                  />
+                </div>
               </div>
+
               <div>
-                <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-text-muted">
-                  UF
+                <label
+                  htmlFor="ibge-input"
+                  className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#505A5F]"
+                >
+                  Códigos IBGE dos Municípios (CSV · vazio = UF inteira)
                 </label>
-                <Input
-                  value={uf}
+                <input
+                  id="ibge-input"
+                  type="text"
+                  value={ibgeText}
                   disabled={!canEdit}
-                  maxLength={2}
-                  onChange={(e) => setUf(e.target.value.toUpperCase())}
-                  placeholder="PR"
-                  className="font-mono-num uppercase"
+                  onChange={(e) => setIbgeText(e.target.value)}
+                  placeholder="4119905, 4104907, 4104659"
+                  className="w-full border-2 border-[#0B0C0C] bg-white px-3 py-2 font-mono-num text-[13px] text-[#0B0C0C] focus:outline-none focus:ring-2 focus:ring-[#1D70B8] disabled:bg-[#F3F3F3]"
                 />
+                <p className="mt-1 font-mono-num text-[12px] text-[#505A5F]">
+                  {parsedIBGEs.length === 0
+                    ? `Escopo atual: toda a UF ${uf || "PR"}`
+                    : `Escopo atual: ${parsedIBGEs.length} municípios IBGE selecionados`}
+                </p>
               </div>
             </div>
+          </section>
+        </div>
 
-            <div>
-              <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-text-muted">
-                Códigos IBGE dos Municípios (CSV · vazio = UF inteira)
-              </label>
-              <Input
-                value={ibgeText}
-                disabled={!canEdit}
-                onChange={(e) => setIbgeText(e.target.value)}
-                placeholder="4119905, 4104907, 4104659"
-                className="font-mono-num text-[12px]"
-              />
-              <p className="mt-1 font-mono-num text-[11px] text-text-muted">
-                {parsedIBGEs.length === 0
-                  ? `Escopo atual: toda a UF ${uf || "PR"}`
-                  : `Escopo atual: ${parsedIBGEs.length} municípios IBGE selecionados`}
-              </p>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Direita (7 cols): Taxonomia de 8 Nichos B2B */}
-        <Card className="lg:col-span-7">
-          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 border-b border-border-default pb-3">
-            <CardTitle className="text-[14px]">
-              2. Nichos B2B Habilitados ({enabledNiches.length}/{niches.length || 8})
-            </CardTitle>
+        {/* Direita (7 cols): Taxonomia de Nichos */}
+        <section className="border border-[#CECECE] bg-white p-5 lg:col-span-7">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#CECECE] pb-3.5">
+            <h2 className="text-[16px] font-bold text-[#0B0C0C]">
+              3. Nichos B2B Habilitados ({enabledNiches.length}/
+              {niches.length || 8})
+            </h2>
             {canEdit ? (
-              <div className="flex items-center gap-1.5">
-                <Button
+              <div className="flex flex-wrap items-center gap-2">
+                <button
                   type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setEnabledNiches(allSlugs.length ? allSlugs : enabledNiches)}
+                  onClick={() =>
+                    setEnabledNiches(allSlugs.length ? allSlugs : enabledNiches)
+                  }
+                  className="border border-[#CECECE] bg-[#F3F3F3] px-2.5 py-1 text-[12px] font-semibold text-[#0B0C0C] hover:border-[#0B0C0C] cursor-pointer"
                 >
                   Todos (8)
-                </Button>
-                <Button
+                </button>
+                <button
                   type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setEnabledNiches(["obras_engenharia", "frota_logistica"])}
+                  onClick={() =>
+                    setEnabledNiches(["suprimentos", "ti_software", "facilities"])
+                  }
+                  className="border border-[#CECECE] bg-[#F3F3F3] px-2.5 py-1 text-[12px] font-semibold text-[#0B0C0C] hover:border-[#0B0C0C] cursor-pointer"
                 >
-                  Obras &amp; Frota
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setEnabledNiches(["saude"])}
-                >
-                  Apenas Saúde
-                </Button>
+                  Foco Suprimentos &amp; TI
+                </button>
               </div>
             ) : null}
-          </CardHeader>
-          <CardContent className="pt-4">
+          </div>
+
+          <div className="pt-4">
             {isLoading ? (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {Array.from({ length: 8 }).map((_, i) => (
@@ -348,7 +439,7 @@ export function WorkspaceSettings() {
                 ))}
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {niches.map((niche) => {
                   const active = enabledNiches.includes(niche.slug);
                   const Icon = NICHE_ICONS[niche.slug] ?? Box;
@@ -360,52 +451,61 @@ export function WorkspaceSettings() {
                       disabled={!canEdit}
                       onClick={() => toggleNiche(niche.slug)}
                       className={cn(
-                        "flex flex-col justify-between rounded-md border p-3 text-left transition-colors",
-                        canEdit ? "cursor-pointer" : "cursor-not-allowed opacity-75",
+                        "flex flex-col justify-between border p-3.5 text-left transition-colors",
+                        canEdit
+                          ? "cursor-pointer"
+                          : "cursor-not-allowed opacity-75",
                         active
-                          ? "border-action bg-action/10"
-                          : "border-border-default bg-canvas hover:border-border-strong",
+                          ? "border-[#1D70B8] bg-[#F4F8FB]"
+                          : "border-[#CECECE] bg-white hover:border-[#0B0C0C]",
                       )}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex items-center gap-2">
                           <span
                             className={cn(
-                              "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border",
+                              "inline-flex h-7 w-7 shrink-0 items-center justify-center border",
                               active
-                                ? "border-action/40 bg-action/15 text-action"
-                                : "border-border-default bg-surface text-text-muted",
+                                ? "border-[#8EB8DC] bg-white text-[#1A65A6]"
+                                : "border-[#CECECE] bg-[#F3F3F3] text-[#505A5F]",
                             )}
                           >
-                            <Icon size={14} strokeWidth={1.5} />
+                            <Icon size={14} strokeWidth={1.75} />
                           </span>
-                          <span className="text-[13px] font-medium text-text-primary">
+                          <span className="text-[13px] font-bold text-[#0B0C0C]">
                             {niche.short_label}
                           </span>
                         </div>
                         <span
                           className={cn(
-                            "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border",
+                            "inline-flex h-5 w-5 shrink-0 items-center justify-center border",
                             active
-                              ? "border-action bg-action text-canvas"
-                              : "border-border-default bg-surface text-transparent",
+                              ? "border-[#1D70B8] bg-[#1D70B8] text-white"
+                              : "border-[#CECECE] bg-white text-transparent",
                           )}
                         >
                           <Check size={12} strokeWidth={2.5} />
                         </span>
                       </div>
 
-                      <p className="mt-2 line-clamp-2 text-[11px] leading-relaxed text-text-secondary">
+                      <p className="mt-2 line-clamp-2 text-[12px] leading-relaxed text-[#484949]">
                         {niche.description}
                       </p>
 
                       <div className="mt-2.5 flex flex-wrap items-center gap-1">
                         {hasVertical ? (
-                          <Badge variant={active ? "positive" : "neutral"}>
+                          <span
+                            className={cn(
+                              "px-2 py-0.5 text-[11px] font-semibold",
+                              active
+                                ? "bg-[#CCE2D8] text-[#005A30]"
+                                : "bg-[#F3F3F3] text-[#505A5F]",
+                            )}
+                          >
                             Módulo {niche.vertical_modules.join(", ")}
-                          </Badge>
+                          </span>
                         ) : (
-                          <span className="font-mono-num text-[10px] text-text-muted">
+                          <span className="font-mono-num text-[11px] text-[#505A5F]">
                             {niche.keywords.slice(0, 3).join(" · ")}
                           </span>
                         )}
@@ -415,8 +515,8 @@ export function WorkspaceSettings() {
                 })}
               </div>
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </section>
       </div>
     </div>
   );

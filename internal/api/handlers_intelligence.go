@@ -237,6 +237,24 @@ func (s *Server) handleRegionalTenders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if s.pg != nil && len(res.Tenders) > 0 {
+		ids := make([]string, 0, len(res.Tenders))
+		for _, t := range res.Tenders {
+			if nc := strings.TrimSpace(t.NumeroControlePNCP); nc != "" {
+				ids = append(ids, nc)
+			}
+		}
+		if briefs, err := s.pg.GetEditalAuditBriefs(r.Context(), ids); err == nil && len(briefs) > 0 {
+			for i := range res.Tenders {
+				if brief, ok := briefs[res.Tenders[i].NumeroControlePNCP]; ok {
+					res.Tenders[i].PrazoEntregaDias = brief.PrazoEntregaDias
+					res.Tenders[i].AmostraExigida = brief.AmostraExigida
+					res.Tenders[i].DisputaTipo = brief.DisputaTipo
+				}
+			}
+		}
+	}
+
 	writeJSON(w, http.StatusOK, RegionalTendersResponse{
 		UF:                     uf,
 		CodigoIBGE:             rawIBGE,

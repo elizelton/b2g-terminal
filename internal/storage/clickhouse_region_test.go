@@ -126,3 +126,39 @@ func TestClickHouseDossier_DeduplicationQueries(t *testing.T) {
 		t.Fatalf("QueryOrganHistoryMatched deveria deduplicar pncp_contratacoes via LIMIT 1 BY numero_controle_pncp: %s", queries[1])
 	}
 }
+
+func TestQueryEditalBenefitSummaries_AndApplyTenderBenefit(t *testing.T) {
+	var capturedSQL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		capturedSQL = string(body)
+		_, _ = fmt.Fprintln(w, `{"numero_controle_pncp":"nc-1","total_itens":"12","me_epp_exclusivo_itens":4,"cota_reservada_itens":1,"has_orcamento_sigiloso":1,"me_epp_avg_item_value":3450.75}`)
+	}))
+	defer srv.Close()
+
+	store := NewClickHouseStore(srv.URL, "b2g", "b2g", "pass")
+	summaries, err := store.QueryEditalBenefitSummaries(context.Background(), []string{"nc-1"})
+	if err != nil {
+		t.Fatalf("QueryEditalBenefitSummaries erro: %v", err)
+	}
+	if !strings.Contains(capturedSQL, "toInt64(count()) AS total_itens") {
+		t.Fatalf("esperado toInt64(count()) AS total_itens na query SQL: %s", capturedSQL)
+	}
+	if !strings.Contains(capturedSQL, "AS me_epp_avg_item_value") {
+		t.Fatalf("esperado me_epp_avg_item_value na query SQL: %s", capturedSQL)
+	}
+
+	sum, ok := summaries["nc-1"]
+	if !ok {
+		t.Fatalf("resumo nc-1 nao retornado")
+	}
+	if sum.TotalItens != 12 || sum.MEEPPExclusivoItens != 4 || sum.CotaReservadaItens != 1 || !sum.HasOrcamentoSigiloso || sum.MEEPPAvgItemValue != 3450.75 {
+		t.Fatalf("EditalBenefitSummary inesperado: %+v", sum)
+	}
+
+	var row RegionalTenderRow
+	ApplyTenderBenefit(&row, sum)
+	if row.TotalItens != 12 || row.MEEPPAvgItemValue != 3450.75 || !row.HasMEEPPBenefit || row.MEEPPBenefitLabel != "Exclusivo ME/EPP" {
+		t.Fatalf("ApplyTenderBenefit nao populou campos esperados: %+v", row)
+	}
+}

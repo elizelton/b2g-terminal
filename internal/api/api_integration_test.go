@@ -355,6 +355,7 @@ func TestTenantWorkspaceAndMultiIBGERadarIntegration(t *testing.T) {
 		"../../migrations/postgres/009_siconfi_payment_rates.sql",
 		"../../migrations/postgres/010_edital_audits_structured.sql",
 		"../../migrations/postgres/011_tender_decisions_simulation_checklist.sql",
+		"../../migrations/postgres/012_workspace_tax_rate.sql",
 	} {
 		raw, err := os.ReadFile(migPath)
 		if err != nil {
@@ -523,8 +524,8 @@ func TestTenantWorkspaceAndMultiIBGERadarIntegration(t *testing.T) {
 	if err := json.NewDecoder(wsGet1.Body).Decode(&wsDef); err != nil {
 		t.Fatalf("decode default workspace: %v", err)
 	}
-	if !wsDef.IsDefault || len(wsDef.EnabledNiches) != 8 {
-		t.Fatalf("esperado workspace default com 8 nichos, obtido: %+v", wsDef)
+	if !wsDef.IsDefault || len(wsDef.EnabledNiches) != 8 || wsDef.TaxRatePct != 6.0 {
+		t.Fatalf("esperado workspace default com 8 nichos e tax_rate_pct=6.0, obtido: %+v", wsDef)
 	}
 
 	// 5. Viewer tentando PUT workspace -> 403 RBAC
@@ -567,8 +568,54 @@ func TestTenantWorkspaceAndMultiIBGERadarIntegration(t *testing.T) {
 	if err := json.NewDecoder(respAnalystPut.Body).Decode(&wsSaved); err != nil {
 		t.Fatalf("decode saved workspace: %v", err)
 	}
-	if wsSaved.IsDefault || wsSaved.RegionName != "Campos Gerais Core" || len(wsSaved.IBGECodes) != 2 || len(wsSaved.EnabledNiches) != 2 {
+	if wsSaved.IsDefault || wsSaved.RegionName != "Campos Gerais Core" || len(wsSaved.IBGECodes) != 2 || len(wsSaved.EnabledNiches) != 2 || wsSaved.TaxRatePct != 6.0 {
 		t.Fatalf("workspace salvo inesperado: %+v", wsSaved)
+	}
+
+	// 7b. Analyst tentando tax_rate_pct fora de [0, 40] -> 400; valido (11.5) -> 200; omitido preserva 11.5
+	badTaxBody := `{"region_name":"Campos Gerais Core","uf":"PR","ibge_codes":["4119905"],"enabled_niches":["saude"],"tax_rate_pct":45}`
+	reqBadTax, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/v1/tenants/tenant-cg/workspace", strings.NewReader(badTaxBody))
+	reqBadTax.Header.Set("Content-Type", "application/json")
+	respBadTax, err := analystClient.Do(reqBadTax)
+	if err != nil {
+		t.Fatalf("analyst PUT bad tax_rate_pct: %v", err)
+	}
+	respBadTax.Body.Close()
+	if respBadTax.StatusCode != http.StatusBadRequest {
+		t.Fatalf("esperado 400 para tax_rate_pct=45, obtido=%d", respBadTax.StatusCode)
+	}
+
+	validTaxBody := `{"region_name":"Campos Gerais Core","uf":"PR","ibge_codes":["4119905","4104907"],"enabled_niches":["obras_engenharia","saude"],"tax_rate_pct":11.5}`
+	reqTaxPut, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/v1/tenants/tenant-cg/workspace", strings.NewReader(validTaxBody))
+	reqTaxPut.Header.Set("Content-Type", "application/json")
+	respTaxPut, err := analystClient.Do(reqTaxPut)
+	if err != nil {
+		t.Fatalf("analyst PUT tax_rate_pct=11.5: %v", err)
+	}
+	var wsTaxSaved storage.TenantWorkspace
+	if err := json.NewDecoder(respTaxPut.Body).Decode(&wsTaxSaved); err != nil {
+		respTaxPut.Body.Close()
+		t.Fatalf("decode wsTaxSaved: %v", err)
+	}
+	respTaxPut.Body.Close()
+	if respTaxPut.StatusCode != http.StatusOK || wsTaxSaved.TaxRatePct != 11.5 {
+		t.Fatalf("esperado 200 e tax_rate_pct=11.5, obtido=%d ws=%+v", respTaxPut.StatusCode, wsTaxSaved)
+	}
+
+	reqKeepTaxPut, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/v1/tenants/tenant-cg/workspace", strings.NewReader(putBody))
+	reqKeepTaxPut.Header.Set("Content-Type", "application/json")
+	respKeepTaxPut, err := analystClient.Do(reqKeepTaxPut)
+	if err != nil {
+		t.Fatalf("analyst PUT omit tax_rate_pct: %v", err)
+	}
+	var wsKeepTax storage.TenantWorkspace
+	if err := json.NewDecoder(respKeepTaxPut.Body).Decode(&wsKeepTax); err != nil {
+		respKeepTaxPut.Body.Close()
+		t.Fatalf("decode wsKeepTax: %v", err)
+	}
+	respKeepTaxPut.Body.Close()
+	if respKeepTaxPut.StatusCode != http.StatusOK || wsKeepTax.TaxRatePct != 11.5 {
+		t.Fatalf("esperado preservar tax_rate_pct=11.5 quando omitido, obtido=%d ws=%+v", respKeepTaxPut.StatusCode, wsKeepTax)
 	}
 
 	// 8. Consulta Radar com multi-IBGE (Ponta Grossa + Castro) e sem filtro de nicho -> exclui Curitiba

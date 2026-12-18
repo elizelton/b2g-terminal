@@ -39,9 +39,14 @@ type RegionalTenderRow struct {
 	DataPublicacao       string  `json:"data_publicacao"`
 	HasMEEPPBenefit      bool    `json:"has_me_epp_benefit"`
 	MEEPPBenefitLabel    string  `json:"me_epp_benefit_label,omitempty"`
+	TotalItens           int     `json:"total_itens,omitempty"`
 	MEEPPExclusivoItens  int     `json:"me_epp_exclusivo_itens"`
 	CotaReservadaItens   int     `json:"cota_reservada_itens"`
 	HasOrcamentoSigiloso bool    `json:"has_orcamento_sigiloso"`
+	MEEPPAvgItemValue    float64 `json:"me_epp_avg_item_value,omitempty"`
+	PrazoEntregaDias     *int    `json:"prazo_entrega_dias,omitempty"`
+	AmostraExigida       *bool   `json:"amostra_exigida,omitempty"`
+	DisputaTipo          string  `json:"disputa_tipo,omitempty"`
 }
 
 // ApplyTenderBenefit aplica a regra de beneficio ME/EPP (LC 123/2006) e sigilo sobre um edital.
@@ -49,9 +54,11 @@ func ApplyTenderBenefit(row *RegionalTenderRow, sum EditalBenefitSummary) {
 	if row == nil {
 		return
 	}
+	row.TotalItens = sum.TotalItens
 	row.MEEPPExclusivoItens = sum.MEEPPExclusivoItens
 	row.CotaReservadaItens = sum.CotaReservadaItens
 	row.HasOrcamentoSigiloso = sum.HasOrcamentoSigiloso
+	row.MEEPPAvgItemValue = sum.MEEPPAvgItemValue
 	switch {
 	case sum.MEEPPExclusivoItens > 0:
 		row.HasMEEPPBenefit = true

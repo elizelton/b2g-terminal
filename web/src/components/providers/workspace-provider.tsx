@@ -27,6 +27,7 @@ const FALLBACK_WORKSPACE: TenantWorkspace = {
   uf: "PR",
   ibge_codes: [],
   enabled_niches: DEFAULT_NICHES,
+  tax_rate_pct: 6,
   is_default: true,
 };
 

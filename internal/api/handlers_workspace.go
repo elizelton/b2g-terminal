@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"math"
 	"net/http"
 	"strings"
 
@@ -28,6 +29,7 @@ type WorkspaceUpsertRequest struct {
 	UF            string   `json:"uf"`
 	IBGECodes     []string `json:"ibge_codes"`
 	EnabledNiches []string `json:"enabled_niches"`
+	TaxRatePct    *float64 `json:"tax_rate_pct,omitempty"`
 }
 
 func (s *Server) handleGetTenantWorkspace(w http.ResponseWriter, r *http.Request) {
@@ -100,12 +102,24 @@ func (s *Server) handlePutTenantWorkspace(w http.ResponseWriter, r *http.Request
 		cleanNiches = taxonomy.AllSlugs()
 	}
 
+	taxRate := 6.0
+	if req.TaxRatePct != nil {
+		if math.IsNaN(*req.TaxRatePct) || math.IsInf(*req.TaxRatePct, 0) || *req.TaxRatePct < 0 || *req.TaxRatePct > 40 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "tax_rate_pct deve estar entre 0 e 40"})
+			return
+		}
+		taxRate = *req.TaxRatePct
+	} else if existing, err := s.pg.GetTenantWorkspace(r.Context(), tenantID); err == nil && existing.TaxRatePct > 0 {
+		taxRate = existing.TaxRatePct
+	}
+
 	saved, err := s.pg.UpsertTenantWorkspace(r.Context(), storage.TenantWorkspace{
 		TenantID:      tenantID,
 		RegionName:    strings.TrimSpace(req.RegionName),
 		UF:            uf,
 		IBGECodes:     cleanIBGEs,
 		EnabledNiches: cleanNiches,
+		TaxRatePct:    taxRate,
 	})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})

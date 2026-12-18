@@ -89,6 +89,8 @@ Responda APENAS com um objeto JSON valido (sem texto fora do JSON) seguindo exat
     "garantia_meses": 12,
     "validade_produto": "prazo/percentual de validade do produto se perecivel/aplicavel ou null",
     "validade_proposta_dias": 60,
+    "disputa_tipo": "por_item | lote_unico | global | null",
+    "marca_regra": "regra de marca de referencia/equivalencia, certificacao obrigatoria ou carta de solidariedade, ou null",
     "habilitacao_resumo": ["item objetivo de habilitacao"],
     "alertas_criticos": ["risco ou exigencia restritiva relevante"],
     "extracted_items": [
@@ -132,6 +134,7 @@ Regras rigorosas:
   5. Prazo e Condicao de Pagamento: prazo exato em "prazo_pagamento_dias" + marco inicial no highlight (ex.: "30 dias apos atesto da NF") + regras/meio em "pagamento_condicao" (deposito, ordem bancaria, retencoes, NF com erro).
   6. Garantia vs Validade: separar "garantia_meses" (garantia do objeto/produto), "validade_produto" (se perecivel/aplicavel) e "validade_proposta_dias" (ex.: 60 dias). NUNCA colocar validade da proposta como garantia do objeto.
   7. Itens da Licitacao ("extracted_items" dentro de "structured"): se houver tabela ou lista clara de itens no Termo de Referencia/Anexo I, extrair ate 40 itens com "numero_item", "descricao", "unidade_medida", "quantidade", "valor_unitario", "valor_total". Se nao houver lista de itens no texto, retornar [] (NUNCA inventar itens).
+  8. Criterio de Disputa e Marca/Certificacao (foco revenda): em "disputa_tipo", informar exatamente "por_item", "lote_unico" ou "global" (ou null se nao explicito). Em "marca_regra", resumir objetivamente regras de marca de referencia/equivalencia ("equivalente/similar"), certificacao obrigatoria (INMETRO/ABNT/ANVISA) ou carta de solidariedade do fabricante (ou null se nao houver mencao).
 - Cada finding deve incluir "clause": "Item/Clausula (ex: Anexo I - 4.2, Clausula 6.1)" (vazio se nao encontrado).
 - Distinga negacoes explicitas (ex.: "Nao sera exigida amostra" -> found=true, amostra_exigida=false, highlight="Nao exige amostra", risk_level="ok").
 - Em "page", informe o numero exato da pagina "=== PAGINA N ===" onde a clausula aparece (0 se nao encontrado).
@@ -554,6 +557,22 @@ func sanitizeSignalStatus(status string) string {
 	return "unknown"
 }
 
+func sanitizeDisputaTipo(raw string) string {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	v = strings.ReplaceAll(v, "-", "_")
+	v = strings.ReplaceAll(v, " ", "_")
+	switch v {
+	case "por_item", "item", "por_itens", "itens":
+		return "por_item"
+	case "lote_unico", "lote_único", "por_lote", "lote", "grupo":
+		return "lote_unico"
+	case "global", "preco_global", "preço_global", "valor_global":
+		return "global"
+	default:
+		return ""
+	}
+}
+
 func sanitizeStructuredSummary(s *StructuredEditalSummary, categorySlug string) {
 	if s == nil {
 		return
@@ -562,6 +581,11 @@ func sanitizeStructuredSummary(s *StructuredEditalSummary, categorySlug string) 
 	s.LocalEntregaEndereco = strings.TrimSpace(s.LocalEntregaEndereco)
 	s.PagamentoCondicao = strings.TrimSpace(s.PagamentoCondicao)
 	s.ValidadeProduto = strings.TrimSpace(s.ValidadeProduto)
+	s.DisputaTipo = sanitizeDisputaTipo(s.DisputaTipo)
+	s.MarcaRegra = strings.TrimSpace(s.MarcaRegra)
+	if strings.EqualFold(s.MarcaRegra, "null") || strings.EqualFold(s.MarcaRegra, "nao especificado") || strings.EqualFold(s.MarcaRegra, "não especificado") {
+		s.MarcaRegra = ""
+	}
 
 	slug := strings.ToLower(strings.TrimSpace(categorySlug))
 	if !taxonomy.IsValidNiche(slug) {
