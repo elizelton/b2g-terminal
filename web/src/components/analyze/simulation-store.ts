@@ -1,4 +1,15 @@
-import type { ItemPriceReference, TenderDossierResponse } from "@/lib/api";
+import {
+  formatEntregaSummary,
+  formatFreteSummary,
+} from "@/components/analyze/step-review";
+import type {
+  DecisionChecklistItem,
+  DecisionSimulationItem,
+  DecisionSimulationPayload,
+  EditalAuditResult,
+  ItemPriceReference,
+  TenderDossierResponse,
+} from "@/lib/api";
 
 export interface ItemSimRow {
   numero_item: number;
@@ -28,6 +39,28 @@ function round2(value: number): number {
 
 function storageKey(tenderId: string): string {
   return `b2g_sim_${tenderId}`;
+}
+
+function editedStorageKey(tenderId: string): string {
+  return `b2g_sim_edited_${tenderId}`;
+}
+
+export function hasUserEditedSimulation(tenderId: string): boolean {
+  if (!tenderId || typeof window === "undefined") return false;
+  try {
+    return window.sessionStorage.getItem(editedStorageKey(tenderId)) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function clearUserEditedSimulation(tenderId: string): void {
+  if (!tenderId || typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(editedStorageKey(tenderId));
+  } catch {
+    // Ignora falhas de quota ou modo privado
+  }
 }
 
 export function buildInitialSimulation(
@@ -108,13 +141,177 @@ export function loadSimulation(tenderId: string): ItemSimRow[] | null {
   }
 }
 
-export function saveSimulation(tenderId: string, rows: ItemSimRow[]): void {
+export function saveSimulation(
+  tenderId: string,
+  rows: ItemSimRow[],
+  userEdited = false,
+): void {
   if (!tenderId || typeof window === "undefined") return;
   try {
     window.sessionStorage.setItem(storageKey(tenderId), JSON.stringify(rows));
+    if (userEdited) {
+      window.sessionStorage.setItem(editedStorageKey(tenderId), "1");
+    }
   } catch {
     // Ignora falhas de quota ou modo privado
   }
+}
+
+export function toSimulationPayload(rows: ItemSimRow[]): DecisionSimulationPayload {
+  const totals = computeSimulationTotals(rows);
+  const items: DecisionSimulationItem[] = rows.map((row) => ({
+    numero_item: row.numero_item,
+    descricao: row.descricao,
+    quantidade: row.quantidade,
+    estimated_total: row.estimatedTotal,
+    p50_total: row.p50Total,
+    cost_total: row.costTotal,
+    bid_total: row.bidTotal,
+  }));
+
+  return {
+    estimated_total: totals.totalEstimated,
+    cost_total: totals.totalCost,
+    bid_total: totals.totalBid,
+    margin_pct: round2(totals.marginPct),
+    items,
+  };
+}
+
+export function fromSimulationPayload(
+  payload: DecisionSimulationPayload,
+  dossier?: TenderDossierResponse,
+): ItemSimRow[] {
+  const refsByItem = new Map<number, ItemPriceReference>();
+  for (const ref of dossier?.price_references ?? []) {
+    refsByItem.set(ref.numero_item, ref);
+  }
+
+  return (payload.items ?? []).map((item) => {
+    const ref = refsByItem.get(item.numero_item);
+    return {
+      numero_item: item.numero_item,
+      descricao: item.descricao,
+      quantidade: item.quantidade,
+      estimatedTotal: item.estimated_total,
+      p50Total: item.p50_total,
+      costTotal: item.cost_total,
+      bidTotal: item.bid_total,
+      matchSource: ref?.match_source,
+      sampleCount: ref?.sample_count,
+    };
+  });
+}
+
+export function buildDefaultChecklist(
+  dossier: TenderDossierResponse,
+  audit: EditalAuditResult | null,
+): DecisionChecklistItem[] {
+  const s = audit?.structured;
+  const findings = audit?.findings ?? [];
+  const findByKey = (key: string) => findings.find((f) => f.key === key);
+
+  const fEntrega = findByKey("prazo_entrega");
+  const fAmostra = findByKey("amostra");
+  const fAtestado = findByKey("atestado_tecnico");
+
+  const items: DecisionChecklistItem[] = [];
+
+  const entregaText = formatEntregaSummary(
+    s?.prazo_entrega_dias,
+    s?.prazo_entrega_tipo,
+  );
+  if (
+    s?.prazo_entrega_dias !== undefined &&
+    s?.prazo_entrega_dias !== null
+  ) {
+    items.push({
+      id: "confirmar-entrega",
+      title: "Confirmar disponibilidade para entrega",
+      detail: `Entrega em ${entregaText ?? `${s.prazo_entrega_dias} dias`} conforme Termo de Referência.`,
+      source: "Revisão do edital · Entrega",
+      status: "pending",
+    });
+  } else if (entregaText || fEntrega?.found) {
+    items.push({
+      id: "confirmar-entrega",
+      title: "Confirmar disponibilidade para entrega",
+      detail:
+        entregaText ||
+        fEntrega?.highlight?.trim() ||
+        "Conferir prazo de entrega previsto no edital.",
+      source: "Revisão do edital · Entrega",
+      status: "pending",
+    });
+  }
+
+  const localEndereco = s?.local_entrega_endereco?.trim() || "";
+  const freteText = formatFreteSummary(s?.frete_modalidade);
+  if (localEndereco || freteText) {
+    const parts = [
+      freteText,
+      localEndereco ? `Local: ${localEndereco}` : "",
+    ].filter(Boolean);
+    items.push({
+      id: "validar-frete",
+      title: "Validar o custo do frete",
+      detail: parts.join(" · "),
+      source: "Revisão do edital · Local e frete",
+      status: "pending",
+    });
+  }
+
+  if (s?.amostra_exigida === true) {
+    items.push({
+      id: "preparar-amostra",
+      title: "Preparar envio de amostra",
+      detail:
+        fAmostra?.highlight?.trim() ||
+        "O edital exige envio de amostra antes da adjudicação.",
+      source: "Revisão do edital · Amostra",
+      status: "pending",
+    });
+  }
+
+  if (s?.atestado_tecnico_exigido === true) {
+    items.push({
+      id: "separar-atestado",
+      title: "Separar atestado de capacidade técnica",
+      detail:
+        fAtestado?.highlight?.trim() ||
+        "O edital exige apresentação de atestado de capacidade técnica.",
+      source: "Revisão do edital · Atestado técnico",
+      status: "pending",
+    });
+  }
+
+  if (
+    items.length < 2 &&
+    !items.some(
+      (i) => i.id === "confirmar-entrega" || i.id === "validar-frete",
+    )
+  ) {
+    items.push({
+      id: "conferir-entrega-frete",
+      title: "Confirmar prazo de entrega e condições de frete",
+      detail: `Conferir no edital (${dossier.tender.municipio_nome || dossier.tender.uf}/${dossier.tender.uf}) o prazo de entrega e responsabilidade pelo frete.`,
+      source: "Revisão do edital · Entrega e frete",
+      status: "pending",
+    });
+  }
+
+  if (items.length < 2) {
+    items.push({
+      id: "validar-habilitacao",
+      title: "Validar certidões e documentação de habilitação",
+      detail:
+        "Conferir certidões fiscais, trabalhistas e validade da proposta antes do envio.",
+      source: "Triagem · Documentação",
+      status: "pending",
+    });
+  }
+
+  return items;
 }
 
 export function computeSimulationTotals(rows: ItemSimRow[]): SimulationTotals {

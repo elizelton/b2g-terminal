@@ -1,13 +1,13 @@
 package storage
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 )
 
 // Status validos na esteira de decisao da equipe.
@@ -30,13 +30,31 @@ func IsValidDecisionStatus(s string) bool {
 
 // TenderDecisionRecord representa a decisao registrada por um tenant para um edital PNCP.
 type TenderDecisionRecord struct {
-	TenantID           string    `json:"tenant_id"`
-	NumeroControlePNCP string    `json:"numero_controle_pncp"`
-	Status             string    `json:"status"`
-	TargetBidValue     float64   `json:"target_bid_value"`
-	Notes              string    `json:"notes"`
-	UpdatedBy          string    `json:"updated_by"`
-	UpdatedAt          time.Time `json:"updated_at"`
+	TenantID           string          `json:"tenant_id"`
+	NumeroControlePNCP string          `json:"numero_controle_pncp"`
+	Status             string          `json:"status"`
+	TargetBidValue     float64         `json:"target_bid_value"`
+	Notes              string          `json:"notes"`
+	Simulation         json.RawMessage `json:"simulation,omitempty"`
+	Checklist          json.RawMessage `json:"checklist,omitempty"`
+	UpdatedBy          string          `json:"updated_by"`
+	UpdatedAt          time.Time       `json:"updated_at"`
+}
+
+func normalizeDecisionJSON(raw []byte, emptyLiteral string) json.RawMessage {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "null" || string(trimmed) == emptyLiteral {
+		return nil
+	}
+	return json.RawMessage(trimmed)
+}
+
+func nullableDecisionJSONParam(raw json.RawMessage) any {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return nil
+	}
+	return trimmed
 }
 
 // ListTenderDecisions lista as decisoes do tenant ordenadas por atualizacao mais recente.
@@ -47,23 +65,19 @@ func (s *PostgresStore) ListTenderDecisions(ctx context.Context, tenantID, statu
 	}
 	statusFilter = strings.ToLower(strings.TrimSpace(statusFilter))
 
-	var (
-		rows pgx.Rows
-		err  error
-	)
-	if statusFilter == "" {
-		rows, err = s.pool.Query(ctx, `
-			SELECT tenant_id, numero_controle_pncp, status, target_bid_value, notes, updated_by, updated_at
-			FROM tenant_tender_decisions
-			WHERE tenant_id = $1
-			ORDER BY updated_at DESC`, tenantID)
-	} else {
-		rows, err = s.pool.Query(ctx, `
-			SELECT tenant_id, numero_controle_pncp, status, target_bid_value, notes, updated_by, updated_at
-			FROM tenant_tender_decisions
-			WHERE tenant_id = $1 AND status = $2
-			ORDER BY updated_at DESC`, tenantID, statusFilter)
+	query := `
+		SELECT tenant_id, numero_controle_pncp, status, target_bid_value, notes,
+		       simulation_json, checklist_json, updated_by, updated_at
+		FROM tenant_tender_decisions
+		WHERE tenant_id = $1`
+	args := []any{tenantID}
+	if statusFilter != "" {
+		query += " AND status = $2"
+		args = append(args, statusFilter)
 	}
+	query += " ORDER BY updated_at DESC"
+
+	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list tender decisions: %w", err)
 	}
@@ -72,12 +86,15 @@ func (s *PostgresStore) ListTenderDecisions(ctx context.Context, tenantID, statu
 	out := []TenderDecisionRecord{}
 	for rows.Next() {
 		var rec TenderDecisionRecord
+		var simRaw, chkRaw []byte
 		if err := rows.Scan(
 			&rec.TenantID, &rec.NumeroControlePNCP, &rec.Status,
-			&rec.TargetBidValue, &rec.Notes, &rec.UpdatedBy, &rec.UpdatedAt,
+			&rec.TargetBidValue, &rec.Notes, &simRaw, &chkRaw, &rec.UpdatedBy, &rec.UpdatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan tender decision: %w", err)
 		}
+		rec.Simulation = normalizeDecisionJSON(simRaw, "{}")
+		rec.Checklist = normalizeDecisionJSON(chkRaw, "[]")
 		out = append(out, rec)
 	}
 	return out, rows.Err()
@@ -105,22 +122,35 @@ func (s *PostgresStore) UpsertTenderDecision(ctx context.Context, rec TenderDeci
 		return TenderDecisionRecord{}, err
 	}
 
+	var simRaw, chkRaw []byte
 	err := s.pool.QueryRow(ctx, `
 		INSERT INTO tenant_tender_decisions (
-			tenant_id, numero_controle_pncp, status, target_bid_value, notes, updated_by, updated_at
+			tenant_id, numero_controle_pncp, status, target_bid_value, notes, updated_by,
+			simulation_json, checklist_json, updated_at
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, NOW())
+		VALUES (
+			$1, $2, $3, $4, $5, $6,
+			COALESCE($7::jsonb, '{}'::jsonb),
+			COALESCE($8::jsonb, '[]'::jsonb),
+			NOW()
+		)
 		ON CONFLICT (tenant_id, numero_controle_pncp) DO UPDATE SET
 			status           = EXCLUDED.status,
 			target_bid_value = EXCLUDED.target_bid_value,
 			notes            = EXCLUDED.notes,
 			updated_by       = EXCLUDED.updated_by,
+			simulation_json  = COALESCE($7::jsonb, tenant_tender_decisions.simulation_json),
+			checklist_json   = COALESCE($8::jsonb, tenant_tender_decisions.checklist_json),
 			updated_at       = NOW()
-		RETURNING updated_at`,
+		RETURNING simulation_json, checklist_json, updated_at`,
 		rec.TenantID, rec.NumeroControlePNCP, rec.Status, rec.TargetBidValue, rec.Notes, rec.UpdatedBy,
-	).Scan(&rec.UpdatedAt)
+		nullableDecisionJSONParam(rec.Simulation),
+		nullableDecisionJSONParam(rec.Checklist),
+	).Scan(&simRaw, &chkRaw, &rec.UpdatedAt)
 	if err != nil {
 		return TenderDecisionRecord{}, fmt.Errorf("upsert tender decision: %w", err)
 	}
+	rec.Simulation = normalizeDecisionJSON(simRaw, "{}")
+	rec.Checklist = normalizeDecisionJSON(chkRaw, "[]")
 	return rec, nil
 }

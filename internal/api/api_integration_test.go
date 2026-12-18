@@ -354,6 +354,7 @@ func TestTenantWorkspaceAndMultiIBGERadarIntegration(t *testing.T) {
 		"../../migrations/postgres/008_supplier_profiles.sql",
 		"../../migrations/postgres/009_siconfi_payment_rates.sql",
 		"../../migrations/postgres/010_edital_audits_structured.sql",
+		"../../migrations/postgres/011_tender_decisions_simulation_checklist.sql",
 	} {
 		raw, err := os.ReadFile(migPath)
 		if err != nil {
